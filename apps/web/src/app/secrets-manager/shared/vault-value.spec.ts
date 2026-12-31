@@ -5,7 +5,7 @@ import { LoginView } from "@bitwarden/common/vault/models/view/login.view";
 import { SshKeyView } from "@bitwarden/common/vault/models/view/ssh-key.view";
 import { import_ssh_key } from "@bitwarden/sdk-internal";
 
-import { getVaultValue, isReadable, setVaultValue, toFieldPosition } from "./vault-value";
+import { getVaultValue, isReadable, setVaultValue } from "./vault-value";
 
 jest.mock("@bitwarden/sdk-internal", () => ({
   ...jest.requireActual("@bitwarden/sdk-internal"),
@@ -99,15 +99,6 @@ describe("vault values", () => {
       publicKey: "public",
       keyFingerprint: "print",
     });
-  });
-
-  it("says where a custom field is among all fields", () => {
-    const cipher = login({
-      fields: [field("on", "true", FieldType.Boolean), field("token", "abc")],
-    });
-    expect(toFieldPosition(cipher, custom("token"))).toEqual({ fieldPosition: 1 });
-    expect(toFieldPosition(cipher, custom("gone"))).toEqual({ fieldPosition: null });
-    expect(toFieldPosition(cipher, of("notes"))).toEqual({});
   });
 
   it("refuses entries which are deleted or whose passwords are hidden", () => {

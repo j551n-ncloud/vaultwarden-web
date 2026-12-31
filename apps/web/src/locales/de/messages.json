@@ -22296,7 +22296,7 @@
     "message": "Gesetzt von"
   },
   "smPickerSharedHint": {
-    "message": "Wer diesen Eintrag bearbeiten kann, kann auch dieses Geheimnis ändern. Maschinen bekommen einen neuen Wert sofort."
+    "message": "Wer diesen Eintrag bearbeiten kann, kann auch dieses Geheimnis ändern. Maschinen bekommen einen neuen Wert sofort. Den eines benutzerdefinierten Feldes erst, nachdem der Web-Tresor das nächste Mal geöffnet wurde."
   },
   "smPickerCopyHint": {
     "message": "Dieser Eintrag gehört zu einer anderen Organisation, deshalb wird der Wert nur kopiert und bleibt nicht synchron. Geheimnisse können nur mit Einträgen ihrer eigenen Organisation oder deines eigenen Tresors verbunden werden."

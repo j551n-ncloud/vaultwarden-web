@@ -23,13 +23,7 @@ import {
   SmSecretListItem,
 } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
-import {
-  getVaultValue,
-  hasVaultPlace,
-  isReadable,
-  setVaultValue,
-  toFieldPosition,
-} from "../shared/vault-value";
+import { getVaultValue, hasVaultPlace, isReadable, setVaultValue } from "../shared/vault-value";
 
 import { mayDiffer, nextStep } from "./next-step";
 
@@ -57,7 +51,6 @@ const linkTo = (link: SmSecretLink, entry: CipherView, keptDifferent = false): S
   cipherId: link.cipherId,
   field: link.field,
   fieldName: link.fieldName,
-  ...toFieldPosition(entry, link),
   cipherRevisionDate: entry.revisionDate,
   keptDifferent,
 });
@@ -167,17 +160,6 @@ export class SecretSyncService {
     }
     const vaultValue = getVaultValue(entry, link);
     switch (nextStep(link, value, vaultValue)) {
-      case "nothing":
-        // The server can't see that a custom field is gone, and could give a machine the value of another one
-        if (
-          value != null &&
-          link.field === "custom" &&
-          link.fieldName != null &&
-          !hasVaultPlace(entry, link)
-        ) {
-          await this.save(secret, linkTo(link, entry, link.keptDifferent));
-        }
-        break;
       case "settle":
         await this.save(secret, linkTo(link, entry, value !== vaultValue));
         break;

@@ -29,15 +29,6 @@ function customField(cipher: CipherView, name: string | null) {
   return fields.length === 1 ? fields[0] : undefined;
 }
 
-/** What to send with a connection so that the server can find a custom field, whose name it can't read. */
-export function toFieldPosition(cipher: CipherView, { field, fieldName }: ValueName) {
-  if (field !== "custom") {
-    return {};
-  }
-  const custom = customField(cipher, fieldName);
-  return { fieldPosition: custom ? cipher.fields.indexOf(custom) : null };
-}
-
 /** `null` when the entry doesn't have this value, or it is empty. */
 export function getVaultValue(cipher: CipherView, { field, fieldName }: ValueName): string | null {
   const login = cipher.type === CipherType.Login ? cipher.login : undefined;

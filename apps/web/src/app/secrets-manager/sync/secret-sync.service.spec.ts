@@ -208,7 +208,7 @@ describe("SecretSyncService", () => {
     expect(JSON.stringify(logService.error.mock.calls)).not.toContain("new value");
   });
 
-  it("connects a custom field again with the position it has now", async () => {
+  it("finds a custom field by its name", async () => {
     const link = { field: "custom" as const, fieldName: "token" };
     const secret = secretWith("same", link);
     const fields = [{ name: "new one" }, { name: "token", value: "same", type: FieldType.Hidden }];
@@ -220,31 +220,8 @@ describe("SecretSyncService", () => {
     await service.sync();
 
     expect(secretsManagerService.updateSecret.mock.calls).toEqual([
-      [secret, { link: { ...linkRequest(entry), ...link, fieldPosition: 1 } }],
+      [secret, { link: { ...linkRequest(entry), ...link } }],
     ]);
-  });
-
-  it("tells the server that a custom field is gone, without asking", async () => {
-    const link = { field: "custom" as const, fieldName: "token", keptDifferent: true };
-    const secret = secretWith("value", link);
-    const entry = entryWith("x", { organizationId });
-    given([secret], [entry]);
-
-    expect(await service.sync()).toEqual(nothing);
-
-    expect(secretsManagerService.updateSecret.mock.calls).toEqual([
-      [secret, { link: { ...linkRequest(entry, true), ...link, fieldPosition: null } }],
-    ]);
-  });
-
-  it.each([
-    ["the secret is damaged", null, { field: "custom" as const, fieldName: "token" }],
-    ["the name of the field is damaged", "value", { field: "custom" as const, fieldName: null }],
-    ["another value is gone", "value", { field: "notes" as const }],
-  ])("reports no missing field when %s", async (_, value, link) => {
-    given([{ ...secretWith("value", link), value }], [entryWith("x")]);
-    await service.sync();
-    expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
   });
 
   it("names the certificates which run out soon, also of secrets without a connection", async () => {

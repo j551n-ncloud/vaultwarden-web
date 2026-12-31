@@ -1,11 +1,10 @@
-import { CipherType, FieldType } from "@bitwarden/common/vault/enums";
+import { CipherType } from "@bitwarden/common/vault/enums";
 import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
-import { FieldView } from "@bitwarden/common/vault/models/view/field.view";
 import { LoginView } from "@bitwarden/common/vault/models/view/login.view";
 
 import { SmSecret, SmSecretLink } from "../shared/secrets-manager.models";
 
-import { isTooLong, linkTo, newerVaultValue } from "./vault-entry";
+import { isTooLong, newerVaultValue } from "./vault-entry";
 
 const cipher = Object.assign(new CipherView(), {
   type: CipherType.Login,
@@ -43,16 +42,6 @@ describe("newer value of the vault", () => {
     expect(newerVaultValue(secret({ field: "username" }), cipher)).toBe("admin");
     const blob = { keptDifferent: true, passwordDateKnown: false };
     expect(newerVaultValue(secret(blob), cipher)).toBeNull();
-  });
-
-  it("connects a custom field with its position", () => {
-    const fields = [{ name: "other" }, { name: "token", type: FieldType.Hidden }];
-    const entry = Object.assign(new CipherView(), {
-      id: "c1",
-      fields: fields.map((field) => Object.assign(new FieldView(), field)),
-    });
-    expect(linkTo(entry, { field: "custom", fieldName: "token" }).fieldPosition).toBe(1);
-    expect(linkTo(entry, { field: "notes", fieldName: null })).not.toHaveProperty("fieldPosition");
   });
 
   it("knows what the server refuses as too long", () => {

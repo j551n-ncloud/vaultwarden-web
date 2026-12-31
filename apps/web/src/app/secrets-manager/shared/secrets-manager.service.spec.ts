@@ -103,14 +103,4 @@ describe("SecretsManagerService", () => {
 
     await expect(service.deleteSecretsPermanently("o1", secrets)).rejects.toThrow(message);
   });
-
-  it("sends the position of a custom field, and only of one", async () => {
-    const link = { cipherId: "c1", fieldName: "token", cipherRevisionDate: new Date(0) };
-    await service.updateSecret(secret, { link: { ...link, field: "custom", fieldPosition: 2 } });
-    expect(sent().link).toMatchObject({ fieldPosition: 2 });
-
-    apiService.send.mockClear();
-    await service.updateSecret(secret, { link: { ...link, field: "notes", fieldName: null } });
-    expect(sent().link).not.toHaveProperty("fieldPosition");
-  });
 });

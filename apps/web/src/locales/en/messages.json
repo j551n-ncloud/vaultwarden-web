@@ -22296,7 +22296,7 @@
     "message": "Set by"
   },
   "smPickerSharedHint": {
-    "message": "Everybody who can edit this entry can also change this secret. Machines get a new value at once."
+    "message": "Everybody who can edit this entry can also change this secret. Machines get a new value at once. For a custom field they get it only after the web vault was opened the next time."
   },
   "smPickerCopyHint": {
     "message": "This entry belongs to another organization, so the value is only copied and doesn't stay in sync. Secrets can only be connected to entries of their own organization or of your own vault."

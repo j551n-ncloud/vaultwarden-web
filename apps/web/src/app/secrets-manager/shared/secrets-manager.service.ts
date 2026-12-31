@@ -454,14 +454,13 @@ export class SecretsManagerService {
   }
 
   private async toLinkRequest(link: SmLinkInput, key: OrgKey, saved?: SmSecretLink | null) {
-    const { cipherId, field, fieldName, fieldPosition, cipherRevisionDate, keptDifferent } = link;
+    const { cipherId, field, fieldName, cipherRevisionDate, keptDifferent } = link;
     const encryptName = async (name: string) =>
       name === saved?.fieldName ? saved.encryptedFieldName : await this.encrypt(name, key);
     return {
       cipherId,
       field,
       fieldName: fieldName == null ? null : await encryptName(fieldName),
-      ...(field === "custom" && { fieldPosition }),
       cipherRevisionDate: cipherRevisionDate.toISOString(),
       ...(keptDifferent && { keptDifferent }),
     };

@@ -6,7 +6,7 @@ import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.servi
 import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
 
 import { SmLinkInput, SmLinkTarget, SmSecret } from "../shared/secrets-manager.models";
-import { getVaultValue, isReadable, toFieldPosition } from "../shared/vault-value";
+import { getVaultValue, isReadable } from "../shared/vault-value";
 
 /** The server takes 35,000 characters of encrypted text, which this many bytes still fit into. */
 const MAX_VALUE_BYTES = 26_191;
@@ -34,7 +34,6 @@ export const linkTo = (
   cipherId: cipher.id,
   field,
   fieldName,
-  ...toFieldPosition(cipher, { field, fieldName }),
   cipherRevisionDate: cipher.revisionDate,
 });
 

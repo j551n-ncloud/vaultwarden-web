@@ -26,8 +26,6 @@ export interface SmLinkTarget {
 export interface SmLinkInput extends SmLinkTarget {
   /** Of the entry the value was read from. The server refuses it when there is a newer one. */
   cipherRevisionDate: Date;
-  /** Only for a custom field: its index among all fields of that revision, so that the server can find it. */
-  fieldPosition?: number | null;
   /** Somebody decided that the secret and the entry keep different values. */
   keptDifferent?: boolean;
 }
