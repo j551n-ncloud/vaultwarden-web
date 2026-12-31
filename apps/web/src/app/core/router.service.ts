@@ -76,7 +76,7 @@ export class RouterService {
         let title = "Vaultwarden Web";
 
         if (this.currentUrl.includes("/sm/")) {
-          title = i18nService.t("bitSecretsManager");
+          title = "Vaultwarden Secrets Manager";
         }
 
         let child = this.activatedRoute.firstChild;

@@ -22067,5 +22067,284 @@
   "cancelAnytime": {
     "message": "Jederzeit kündbar",
     "description": "Reassurance under the Premium upgrade button"
+  },
+  "smMayChangeVault": {
+    "message": "Darf auch den verbundenen Tresor-Eintrag ändern"
+  },
+  "smMayChangeVaultDesc": {
+    "message": "Wenn dieses Gerätekonto ein Geheimnis ändert, ändert sich auch das Passwort im verbundenen Tresor-Eintrag. Nur bei Einträgen dieser Organisation. Das alte Passwort bleibt in beiden Verläufen."
+  },
+  "smConnected": {
+    "message": "Mit dem Tresor verbunden"
+  },
+  "smOutdated": {
+    "message": "Veraltet"
+  },
+  "smNotInVault": {
+    "message": "Nicht im Tresor"
+  },
+  "smSyncWithVault": {
+    "message": "Mit dem Tresor abgleichen"
+  },
+  "smUpdatedFromVault": {
+    "message": "Aus deinem Tresor aktualisiert: $NAMES$",
+    "placeholders": {
+      "names": {
+        "content": "$1",
+        "example": "DB_PASSWORD, API_KEY"
+      }
+    }
+  },
+  "smHiddenInSecretDesc": {
+    "message": "Der Wert im Geheimnis enthält Zeichen, die man nicht sieht. Übernimm ihn nur in deinen Tresor, wenn du das erwartest."
+  },
+  "smEntryChangedMeanwhile": {
+    "message": "Inzwischen wurde etwas geändert, deshalb wurde nichts überschrieben."
+  },
+  "smUseInVaultTitle": {
+    "message": "Neuen Wert auch in deinem Tresor verwenden?"
+  },
+  "smUseInVaultDesc": {
+    "message": "Dieses Geheimnis hat einen neuen Wert. Sein Tresor-Eintrag hat noch den alten."
+  },
+  "smWhichValueTitle": {
+    "message": "Welcher Wert ist richtig?"
+  },
+  "smWhichValueDesc": {
+    "message": "Dieses Geheimnis und sein Tresor-Eintrag haben verschiedene Werte. Wähle den, der auf beiden Seiten gelten soll."
+  },
+  "smVaultEntry": {
+    "message": "Tresor-Eintrag"
+  },
+  "smSecretChangedBy": {
+    "message": "Geändert von"
+  },
+  "smValueInSecret": {
+    "message": "Wert im Geheimnis"
+  },
+  "smValueInVault": {
+    "message": "Wert im Tresor"
+  },
+  "smNoValue": {
+    "message": "Kein Wert"
+  },
+  "smVaultKeepsNoHistory": {
+    "message": "Der Tresor bewahrt nur alte Passwörter auf. Der alte Wert dieses Feldes ist weg, wenn du ihn dort ersetzt."
+  },
+  "smUseInVault": {
+    "message": "Im Tresor verwenden"
+  },
+  "smKeepVault": {
+    "message": "Tresor so lassen"
+  },
+  "smKeepBoth": {
+    "message": "Beide so lassen"
+  },
+  "smUseSecretValue": {
+    "message": "Wert des Geheimnisses verwenden"
+  },
+  "smUseVaultValue": {
+    "message": "Wert des Tresors verwenden"
+  },
+  "smNoProject": {
+    "message": "Kein Projekt"
+  },
+  "smNestedProjectHint": {
+    "message": "Verschachtele ein Projekt, indem du den Namen des übergeordneten Projekts gefolgt von einem \"/\" voranstellst. Beispiel: web/shop"
+  },
+  "smDeleteProjectsDesc": {
+    "message": "Die Geheimnisse darin bleiben ohne Projekt erhalten. Gerätekonten verlieren den Zugriff darauf."
+  },
+  "smDeleteMachineAccountsDesc": {
+    "message": "Die Zugriffstoken funktionieren sofort nicht mehr. Das kann nicht rückgängig gemacht werden."
+  },
+  "smDamagedSecretDesc": {
+    "message": "Ein Teil dieses Geheimnisses kann nicht entschlüsselt werden. Dieser Teil bleibt, wie er ist, außer du füllst ihn neu aus."
+  },
+  "smNotAllDeleted": {
+    "message": "Es konnte nicht alles gelöscht werden. Die Liste zeigt, was übrig ist."
+  },
+  "smMissingOrganizationKey": {
+    "message": "Der Schlüssel dieser Organisation fehlt. Melde dich ab und wieder an."
+  },
+  "smUnsupportedOrganizationKey": {
+    "message": "Zugriffstoken unterstützen die Art von Schlüssel nicht, die diese Organisation hat."
+  },
+  "smControlCharactersTitle": {
+    "message": "Versteckte Zeichen"
+  },
+  "smControlCharactersDesc": {
+    "message": "Dieser Text enthält Zeichen, die man nicht sieht. In ein Terminal eingefügt, können sie Befehle ausführen oder anders aussehen. Kopiere ihn nur, wenn du das erwartest."
+  },
+  "smActor": {
+    "message": "Mitglied oder Gerätekonto"
+  },
+  "smTokenScopeDesc": {
+    "message": "Ein Token enthält den Schlüssel der ganzen Organisation, nur der Server begrenzt, was damit gelesen werden kann. Gib KI-Agenten eine eigene Organisation."
+  },
+  "smCopyAccessToken": {
+    "message": "Kopiere es jetzt, es wird nur einmal angezeigt."
+  },
+  "smExpirationInPast": {
+    "message": "Das Ablaufdatum muss in der Zukunft liegen."
+  },
+  "smEventSecretRead": {
+    "message": "Geheimnis gelesen"
+  },
+  "smEventSecretCreated": {
+    "message": "Geheimnis erstellt"
+  },
+  "smEventSecretEdited": {
+    "message": "Geheimnis bearbeitet"
+  },
+  "smEventSecretTrashed": {
+    "message": "Geheimnis in den Papierkorb verschoben"
+  },
+  "smEventSecretDeleted": {
+    "message": "Geheimnis dauerhaft gelöscht"
+  },
+  "smEventSecretRestored": {
+    "message": "Geheimnis wiederhergestellt"
+  },
+  "smEventProjectCreated": {
+    "message": "Projekt erstellt"
+  },
+  "smEventProjectEdited": {
+    "message": "Projekt bearbeitet"
+  },
+  "smEventProjectDeleted": {
+    "message": "Projekt gelöscht"
+  },
+  "smEventMachineAccountCreated": {
+    "message": "Gerätekonto erstellt"
+  },
+  "smEventMachineAccountDeleted": {
+    "message": "Gerätekonto gelöscht"
+  },
+  "smEventMachineAccountRenamed": {
+    "message": "Gerätekonto umbenannt"
+  },
+  "smEventTokenCreated": {
+    "message": "Zugriffstoken des Gerätekontos erstellt"
+  },
+  "smEventTokenRevoked": {
+    "message": "Zugriffstoken des Gerätekontos widerrufen"
+  },
+  "smEventAccessChanged": {
+    "message": "Zugriff des Gerätekontos geändert"
+  },
+  "smEventOther": {
+    "message": "Ereignis $TYPE$",
+    "placeholders": {
+      "type": {
+        "content": "$1",
+        "example": "2100"
+      }
+    }
+  },
+  "smNotCopied": {
+    "message": "Das Kopieren hat nicht geklappt. Zeige den Text an und kopiere ihn von Hand."
+  },
+  "smChangedMeanwhile": {
+    "message": "Jemand anderes hat inzwischen etwas geändert, deshalb wurde nichts gelöscht. Die Liste ist wieder aktuell."
+  },
+  "smUnusableToken": {
+    "message": "Die Antwort des Servers ist unvollständig, das Token ist nicht benutzbar. Widerrufe es, falls es in der Liste steht."
+  },
+  "smChooseFromVault": {
+    "message": "Aus dem Tresor wählen"
+  },
+  "smConnectedWith": {
+    "message": "Verbunden mit $NAME$ ($FIELD$)",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      },
+      "field": {
+        "content": "$2"
+      }
+    }
+  },
+  "smDisconnect": {
+    "message": "Verbindung trennen"
+  },
+  "smEntryInTrash": {
+    "message": "Verbunden mit einem Eintrag im Papierkorb"
+  },
+  "smEntryUnavailable": {
+    "message": "Verbunden mit einem Eintrag, den du nicht öffnen kannst"
+  },
+  "smVaultHasNewer": {
+    "message": "Im Tresor gibt es einen neueren Wert."
+  },
+  "smUseIt": {
+    "message": "Übernehmen"
+  },
+  "smUseThisVersion": {
+    "message": "Diese Version übernehmen"
+  },
+  "smNewInVault": {
+    "message": "Neu im Tresor"
+  },
+  "smCopiedFromVault": {
+    "message": "Aus dem Tresor kopiert"
+  },
+  "smSince": {
+    "message": "Seit"
+  },
+  "smSetBy": {
+    "message": "Gesetzt von"
+  },
+  "smPickerSharedHint": {
+    "message": "Wer diesen Eintrag bearbeiten kann, kann auch dieses Geheimnis ändern. Maschinen bekommen ein neues Passwort sofort, andere Werte, nachdem der Web-Tresor geöffnet wurde."
+  },
+  "smPickerSharedLaterHint": {
+    "message": "Wer diesen Eintrag bearbeiten kann, kann auch dieses Geheimnis ändern. Maschinen bekommen einen neuen Wert, nachdem der Web-Tresor das nächste Mal geöffnet wurde."
+  },
+  "smPickerLaterHint": {
+    "message": "Maschinen bekommen einen neuen Wert, nachdem der Web-Tresor das nächste Mal geöffnet wurde."
+  },
+  "smDuplicateFields": {
+    "message": "Felder mit gleichem oder ohne Namen können kopiert, aber nicht verbunden werden."
+  },
+  "smUnnamedField": {
+    "message": "Feld ohne Namen"
+  },
+  "smNoValues": {
+    "message": "Dieser Eintrag hat keinen Wert, der hier verwendet werden kann."
+  },
+  "smPickerMore": {
+    "message": "Nur die ersten $COUNT$ Einträge werden angezeigt. Suche, um die anderen zu finden.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "smValueTooLong": {
+    "message": "Dieser Wert ist zu lang für ein Geheimnis."
+  },
+  "smPickSeveral": {
+    "message": "Wähle einen Wert, oder mehrere, um für jeden ein Geheimnis zu erstellen."
+  },
+  "smNewSecrets": {
+    "message": "Neue Geheimnisse"
+  },
+  "smNewSecretsDesc": {
+    "message": "Jeder Wert wird ein eigenes Geheimnis. Du kannst die Namen ändern."
+  },
+  "smNameTaken": {
+    "message": "Es gibt schon ein Geheimnis mit diesem Namen. Programme können sie nicht unterscheiden."
+  },
+  "smSameNote": {
+    "message": "Jedes dieser Geheimnisse bekommt deine Notiz."
+  },
+  "smSecretsCreated": {
+    "message": "$COUNT$ Geheimnisse erstellt",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   }
 }

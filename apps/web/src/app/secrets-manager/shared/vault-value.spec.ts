@@ -1,0 +1,81 @@
+import { CipherType, FieldType } from "@bitwarden/common/vault/enums";
+import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
+import { FieldView } from "@bitwarden/common/vault/models/view/field.view";
+import { LoginView } from "@bitwarden/common/vault/models/view/login.view";
+
+import { getVaultValue, isReadable, setVaultValue } from "./vault-value";
+
+function field(name: string, value: string, type: FieldType = FieldType.Text) {
+  return Object.assign(new FieldView(), { name, value, type });
+}
+
+function login(change: Partial<CipherView> = {}) {
+  const cipher = new CipherView();
+  cipher.type = CipherType.Login;
+  cipher.login = Object.assign(new LoginView(), { username: "admin", password: "hunter2" });
+  cipher.notes = "a note";
+  cipher.fields = [field("token", "abc", FieldType.Hidden), field("host", "nas")];
+  return Object.assign(cipher, change);
+}
+
+const custom = (fieldName: string | null) => ({ field: "custom" as const, fieldName });
+const of = (name: "password" | "username" | "notes") => ({
+  field: name,
+  fieldName: null as string | null,
+});
+
+describe("vault values", () => {
+  it("reads each kind of value", () => {
+    const cipher = login();
+    expect(getVaultValue(cipher, of("password"))).toBe("hunter2");
+    expect(getVaultValue(cipher, of("username"))).toBe("admin");
+    expect(getVaultValue(cipher, of("notes"))).toBe("a note");
+    expect(getVaultValue(cipher, custom("token"))).toBe("abc");
+    expect(getVaultValue(cipher, custom("host"))).toBe("nas");
+  });
+
+  it("has nothing for missing and empty values", () => {
+    const cipher = login({ notes: "", fields: [field("empty", "")] });
+    cipher.login.password = undefined;
+    expect(getVaultValue(cipher, of("password"))).toBeNull();
+    expect(getVaultValue(cipher, of("notes"))).toBeNull();
+    expect(getVaultValue(cipher, custom("empty"))).toBeNull();
+    expect(getVaultValue(cipher, custom("gone"))).toBeNull();
+    expect(getVaultValue(cipher, custom(null))).toBeNull();
+  });
+
+  it("has no password or username outside of a login", () => {
+    const cipher = login({ type: CipherType.SecureNote });
+    expect(getVaultValue(cipher, of("password"))).toBeNull();
+    expect(getVaultValue(cipher, of("username"))).toBeNull();
+    expect(setVaultValue(cipher, of("password"), "new")).toBe(false);
+  });
+
+  it("doesn't guess between fields with the same name", () => {
+    const cipher = login({ fields: [field("token", "1"), field("token", "2")] });
+    expect(getVaultValue(cipher, custom("token"))).toBeNull();
+    expect(setVaultValue(cipher, custom("token"), "new")).toBe(false);
+    expect(cipher.fields.map(({ value }) => value)).toEqual(["1", "2"]);
+  });
+
+  it("ignores checkboxes and linked fields", () => {
+    const cipher = login({ fields: [field("token", "true", FieldType.Boolean)] });
+    expect(getVaultValue(cipher, custom("token"))).toBeNull();
+  });
+
+  it("changes only the chosen value", () => {
+    const cipher = login();
+    expect(setVaultValue(cipher, custom("host"), "srv")).toBe(true);
+    expect(setVaultValue(cipher, of("password"), "new")).toBe(true);
+    expect(cipher.fields.map(({ value }) => value)).toEqual(["abc", "srv"]);
+    expect(cipher.login.password).toBe("new");
+    expect(cipher.login.username).toBe("admin");
+  });
+
+  it("refuses entries which are deleted or whose passwords are hidden", () => {
+    expect(isReadable(login())).toBe(true);
+    expect(isReadable(login({ deletedDate: new Date() }))).toBe(false);
+    expect(isReadable(login({ viewPassword: false }))).toBe(false);
+    expect(isReadable(login({ decryptionFailure: true }))).toBe(false);
+  });
+});

@@ -209,30 +209,7 @@
         </div>
       </div>
     }
-    @if (organization.useSecretsManager) {
-      <bit-form-control>
-        <div class="tw-flex tw-flex-row tw-gap-2 tw-items-center">
-          <input
-            type="checkbox"
-            [disabled]="isOnSecretsManagerStandalone"
-            bitCheckbox
-            formControlName="accessSecretsManager"
-          />
-          <bit-label>
-            {{ "grantSecretsManager" | i18n }}
-          </bit-label>
-          <a
-            bitLink
-            target="_blank"
-            rel="noreferrer"
-            appA11yTitle="{{ 'learnMore' | i18n }}"
-            href="https://bitwarden.com/help/manage-your-organization/#access-to-secrets-manager"
-          >
-            <bit-icon name="bwi-question-circle" slot="end"> </bit-icon>
-          </a>
-        </div>
-      </bit-form-control>
-    }
+    <!-- Vaultwarden: no choice for the Secrets Manager here, Owners and Admins have access -->
     <button
       type="button"
       bitButton

@@ -935,6 +935,12 @@ const routes: Routes = [
     ],
   },
   {
+    path: "sm",
+    canActivate: [deepLinkGuard(), authGuard],
+    loadChildren: () =>
+      import("./secrets-manager/secrets-manager.routes").then((m) => m.secretsManagerRoutes),
+  },
+  {
     path: "organizations",
     loadChildren: () =>
       import("./admin-console/organizations/organization.module").then((m) => m.OrganizationModule),

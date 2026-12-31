@@ -15,6 +15,8 @@ import { ConfigService } from "@bitwarden/common/platform/abstractions/config/co
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { BitwardenIcon } from "@bitwarden/components";
 
+import { smEventMessageKey } from "../../../secrets-manager/events/sm-event-messages";
+
 export const SEND_EVENTS_HREF_PREFIX = "#send-events:";
 export const MEMBER_EVENTS_HREF_PREFIX = "#member-events:";
 
@@ -917,6 +919,13 @@ export class EventService {
           "serviceAccountDeletedWithId",
           this.formatServiceAccountId(ev, options),
         );
+        break;
+      case EventType.ServiceAccount_TokenCreated:
+      case EventType.ServiceAccount_TokenRevoked:
+      case EventType.ServiceAccount_AccessChanged:
+      case EventType.ServiceAccount_Renamed:
+        humanReadableMsg = `${this.i18nService.t(smEventMessageKey(ev.type))}: ${this.getShortId(ev.serviceAccountId)}`;
+        msg = `${this.i18nService.t(smEventMessageKey(ev.type))}: ${this.formatServiceAccountId(ev, options)}`;
         break;
       case EventType.PhishingBlocker_SiteAccessed:
         msg = this.i18nService.t("phishingBlockerSiteAccessed");

@@ -31,6 +31,7 @@ import {
 
 import { PremiumSubscriptionRoutingService } from "../billing/individual/services/premium-subscription-routing.service";
 import { BillingFreeFamiliesNavItemComponent } from "../billing/shared/billing-free-families-nav-item.component";
+import { SecretSyncPromptService } from "../secrets-manager/sync/secret-sync-prompt.service";
 
 import { UserLayoutComponent } from "./user-layout.component";
 import { WebLayoutModule } from "./web-layout.module";
@@ -216,6 +217,7 @@ describe("UserLayoutComponent", () => {
         { provide: PolicyService, useValue: policyService },
         { provide: GlobalStateProvider, useValue: new FakeGlobalStateProvider() },
         { provide: SyncService, useValue: mock<SyncService>() },
+        { provide: SecretSyncPromptService, useValue: mock<SecretSyncPromptService>() },
         { provide: AccountService, useValue: { activeAccount$: of({ id: userId }) } },
         // PamUserNavSlotComponent reads the user's organizations to decide on the PAM link.
         { provide: OrganizationService, useValue: { organizations$: () => organizations$ } },

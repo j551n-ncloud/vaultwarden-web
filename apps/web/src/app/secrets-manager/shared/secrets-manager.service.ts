@@ -1,0 +1,561 @@
+import { inject, Injectable } from "@angular/core";
+import {
+  catchError,
+  firstValueFrom,
+  from,
+  Observable,
+  of,
+  startWith,
+  Subject,
+  switchMap,
+} from "rxjs";
+
+import { ApiService } from "@bitwarden/common/abstractions/api.service";
+import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { getUserId } from "@bitwarden/common/auth/services/account.service";
+import { EventResponse } from "@bitwarden/common/dirt/event-logs";
+import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
+import { ListResponse } from "@bitwarden/common/models/response/list.response";
+import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
+import { Utils } from "@bitwarden/common/platform/misc/utils";
+import { OrganizationId } from "@bitwarden/common/types/guid";
+import { OrgKey } from "@bitwarden/common/types/key";
+import { KeyService } from "@bitwarden/key-management";
+// eslint-disable-next-line no-restricted-imports
+import {
+  EncryptionType,
+  EncryptService,
+  EncString,
+  KeyGenerationService,
+} from "@bitwarden/legacy-crypto";
+
+import {
+  SmAccessToken,
+  SmEntry,
+  SmLinkInput,
+  SmMachineAccount,
+  SmProject,
+  SmProjectAccess,
+  SmProjectAccessList,
+  SmSecret,
+  SmSecretInput,
+  SmSecretLink,
+  SmSecretListItem,
+  SmSecretVersion,
+} from "./secrets-manager.models";
+import { visibleText } from "./visible-text";
+
+/** The server refuses more at once. */
+const MAX_IDS = 500;
+
+interface EntryResponse {
+  id: string;
+  organizationId: string;
+  name: string;
+  revisionDate: string;
+}
+
+interface LinkResponse {
+  cipherId: string;
+  field: SmSecretLink["field"];
+  fieldName: string | null;
+  state: SmSecretLink["state"];
+  entryTouched: boolean;
+  passwordDateKnown: boolean;
+  entryInTrash: boolean;
+  keptDifferent: boolean;
+  secretChangedDate: string | null;
+  secretChangedByServiceAccountId: string | null;
+  secretChangedByOrganizationUserId: string | null;
+}
+
+interface SecretResponse extends Omit<EntryResponse, "name"> {
+  key: string;
+  value: string;
+  note: string;
+  creationDate: string;
+  valueFromVault: boolean;
+  projects: { id: string; name: string }[];
+  link: LinkResponse | null;
+}
+
+/**
+ * Names, values and notes are encrypted here with the key of the organization. The server only gets and stores the
+ * encrypted text.
+ */
+@Injectable({ providedIn: "root" })
+export class SecretsManagerService {
+  private readonly accountService = inject(AccountService);
+  private readonly apiService = inject(ApiService);
+  private readonly encryptService = inject(EncryptService);
+  private readonly i18nService = inject(I18nService);
+  private readonly keyGenerationService = inject(KeyGenerationService);
+  private readonly keyService = inject(KeyService);
+
+  private readonly projectsChanged$ = new Subject<void>();
+
+  // Projects
+
+  /** Again after each change made here. Nothing while they can't be loaded, the page with the projects shows why. */
+  projects$(organizationId: string): Observable<SmProject[]> {
+    return this.projectsChanged$.pipe(
+      startWith(undefined),
+      switchMap(() => from(this.getProjects(organizationId)).pipe(catchError(() => of([])))),
+      startWith([]),
+    );
+  }
+
+  async getProjects(organizationId: string): Promise<SmProject[]> {
+    const { data } = await this.send("GET", `/organizations/${organizationId}/projects`);
+    return await this.toEntries(organizationId, data);
+  }
+
+  async createProject(organizationId: string, name: string): Promise<void> {
+    const key = await this.organizationKey(organizationId);
+    await this.send("POST", `/organizations/${organizationId}/projects`, {
+      name: await this.encrypt(name, key),
+    });
+    this.projectsChanged$.next();
+  }
+
+  async renameProject(project: SmProject, name: string): Promise<void> {
+    const key = await this.organizationKey(project.organizationId);
+    await this.send("PUT", `/projects/${project.id}`, { name: await this.encrypt(name, key) });
+    this.projectsChanged$.next();
+  }
+
+  async deleteProjects(ids: string[]): Promise<void> {
+    try {
+      await this.deleteMany("/projects/delete", ids);
+    } finally {
+      this.projectsChanged$.next();
+    }
+  }
+
+  // Secrets
+
+  async getSecrets(organizationId: string, projectId?: string): Promise<SmSecretListItem[]> {
+    const { secrets } = await this.send(
+      "GET",
+      projectId ? `/projects/${projectId}/secrets` : `/organizations/${organizationId}/secrets`,
+    );
+    return await this.toSecrets(organizationId, secrets);
+  }
+
+  /** This is logged as access to the secret. */
+  async getSecret(organizationId: string, id: string): Promise<SmSecret> {
+    const response: SecretResponse = await this.send("GET", `/secrets/${id}`);
+    if (response.id !== id) {
+      throw new Error(this.i18nService.t("unexpectedError"));
+    }
+    const key = await this.organizationKey(organizationId);
+    const [[item], value, note] = await Promise.all([
+      this.toSecrets(organizationId, [response]),
+      this.decrypt(response.value, key),
+      this.decrypt(response.note, key),
+    ]);
+    return { ...item, value, note, valueFromVault: response.valueFromVault };
+  }
+
+  async createSecret(organizationId: string, input: SmSecretInput): Promise<void> {
+    const key = await this.organizationKey(organizationId);
+    await this.send("POST", `/organizations/${organizationId}/secrets`, {
+      key: await this.encrypt(input.name, key),
+      value: await this.encrypt(input.value, key),
+      note: await this.encrypt(input.note, key),
+      projectIds: input.projectId ? [input.projectId] : [],
+      ...(input.link && { link: await this.toLinkRequest(input.link, key) }),
+    });
+  }
+
+  /**
+   * Only sends what changed. The server refuses it when somebody else changed the secret since it was loaded, instead
+   * of overwriting that, and also when the entry it gets connected to was changed.
+   */
+  async updateSecret(secret: SmSecretListItem, changes: Partial<SmSecretInput>): Promise<void> {
+    const key = await this.organizationKey(secret.organizationId);
+    const { name, value, note, projectId, link } = changes;
+    await this.send("PUT", `/secrets/${secret.id}`, {
+      ...(name !== undefined && { key: await this.encrypt(name, key) }),
+      ...(value !== undefined && { value: await this.encrypt(value, key) }),
+      ...(note !== undefined && { note: await this.encrypt(note, key) }),
+      ...(projectId !== undefined && { projectIds: projectId ? [projectId] : [] }),
+      ...(link !== undefined && {
+        link: link && (await this.toLinkRequest(link, key, secret.link)),
+      }),
+      lastKnownRevisionDate: secret.revisionDate,
+    });
+  }
+
+  /** Into the trash. */
+  async deleteSecrets(ids: string[]): Promise<void> {
+    await this.deleteMany("/secrets/delete", ids);
+  }
+
+  /** The values the secret had before, newest first. */
+  async getSecretVersions(secret: SmSecretListItem): Promise<SmSecretVersion[]> {
+    const key = await this.organizationKey(secret.organizationId);
+    const { data } = await this.send("GET", `/secrets/${secret.id}/versions`);
+    return await Promise.all(
+      data.map(async (version: any) => ({
+        id: version.id,
+        value: await this.decrypt(version.value, key),
+        date: version.versionDate,
+        editorMachineAccountId: version.editorServiceAccountId,
+        editorOrganizationUserId: version.editorOrganizationUserId,
+        fromVault: version.fromVault,
+      })),
+    );
+  }
+
+  /** The current value becomes a version. Like `updateSecret`, not when somebody else changed the secret since then. */
+  async restoreSecretVersion(secret: SmSecretListItem, versionId: string): Promise<void> {
+    await this.send("PUT", `/secrets/${secret.id}/versions/restore`, {
+      versionId,
+      lastKnownRevisionDate: secret.revisionDate,
+    });
+  }
+
+  // Trash
+
+  async getTrash(organizationId: string): Promise<SmSecretListItem[]> {
+    const { secrets } = await this.send("GET", `/secrets/${organizationId}/trash`);
+    return await this.toSecrets(organizationId, secrets);
+  }
+
+  async restoreSecrets(organizationId: string, ids: string[]): Promise<void> {
+    await this.inParts(ids, (part) =>
+      this.send("POST", `/secrets/${organizationId}/trash/restore`, part, false),
+    );
+  }
+
+  /**
+   * For good, with their earlier values. Not when one of them was restored, changed and deleted again since the list was
+   * loaded: then somebody would lose a value which nobody wanted to delete here.
+   */
+  async deleteSecretsPermanently(
+    organizationId: string,
+    secrets: SmSecretListItem[],
+  ): Promise<void> {
+    const response = await this.send("GET", `/secrets/${organizationId}/trash`);
+    const revisions = new Map(
+      response.secrets.map(({ id, revisionDate }: SecretResponse) => [id, revisionDate]),
+    );
+    if (secrets.some(({ id, revisionDate }) => revisions.get(id) !== revisionDate)) {
+      throw new Error(this.i18nService.t("smChangedMeanwhile"));
+    }
+    try {
+      // The server checks it again while it deletes them
+      await this.inParts(
+        secrets.map(({ id, revisionDate }) => ({ id, revisionDate })),
+        (part) => this.send("POST", `/secrets/${organizationId}/trash/empty`, part, false),
+      );
+    } catch (error) {
+      if (error instanceof ErrorResponse && error.statusCode === 409) {
+        throw new Error(this.i18nService.t("smChangedMeanwhile"));
+      }
+      throw error;
+    }
+  }
+
+  // Machine accounts
+
+  async getMachineAccounts(organizationId: string): Promise<SmMachineAccount[]> {
+    const { data } = await this.send("GET", `/organizations/${organizationId}/service-accounts`);
+    const entries = await this.toEntries(organizationId, data);
+    return entries.map((entry, index) => ({
+      ...entry,
+      mayChangeVault: data[index].mayChangeVault,
+    }));
+  }
+
+  async createMachineAccount(
+    organizationId: string,
+    name: string,
+    access: SmProjectAccess[],
+    mayChangeVault: boolean,
+  ): Promise<void> {
+    const key = await this.organizationKey(organizationId);
+    await this.send("POST", `/organizations/${organizationId}/service-accounts`, {
+      name: await this.encrypt(name, key),
+      mayChangeVault,
+      ...this.toAccessRequest(access),
+    });
+  }
+
+  async renameMachineAccount(account: SmMachineAccount, name: string): Promise<void> {
+    const key = await this.organizationKey(account.organizationId);
+    await this.send("PUT", `/service-accounts/${account.id}`, {
+      name: await this.encrypt(name, key),
+    });
+  }
+
+  async deleteMachineAccounts(ids: string[]): Promise<void> {
+    await this.deleteMany("/service-accounts/delete", ids);
+  }
+
+  async getProjectAccess(account: SmMachineAccount): Promise<SmProjectAccessList> {
+    const response = await this.send("GET", `/service-accounts/${account.id}/granted-policies`);
+    return {
+      version: response.accessVersion,
+      mayChangeVault: response.mayChangeVault,
+      access: response.grantedProjectPolicies.map(({ accessPolicy }: any) => ({
+        projectId: accessPolicy.grantedProjectId,
+        write: accessPolicy.write,
+      })),
+    };
+  }
+
+  /**
+   * Replaces all of its access. The server refuses it when somebody else changed the access since it was loaded, so that
+   * this can't bring back what was just taken away. Returns the new version.
+   */
+  async setProjectAccess(
+    account: SmMachineAccount,
+    access: SmProjectAccess[],
+    mayChangeVault: boolean,
+    lastKnownAccessVersion: string,
+  ): Promise<string> {
+    const { accessVersion } = await this.send(
+      "PUT",
+      `/service-accounts/${account.id}/granted-policies`,
+      { ...this.toAccessRequest(access), mayChangeVault, lastKnownAccessVersion },
+    );
+    return accessVersion;
+  }
+
+  async getAccessTokens(account: SmMachineAccount): Promise<SmAccessToken[]> {
+    const key = await this.organizationKey(account.organizationId);
+    const { data } = await this.send("GET", `/service-accounts/${account.id}/access-tokens`);
+    return await Promise.all(
+      data.map(async (token: any) => ({
+        id: token.id,
+        name: this.displayName(await this.decrypt(token.name, key)),
+        expireAt: token.expireAt,
+      })),
+    );
+  }
+
+  /**
+   * Returns the token. It can't be shown again: the server only stores a hash of one part and never gets the other
+   * part, which decrypts the key of the organization.
+   */
+  async createAccessToken(
+    account: SmMachineAccount,
+    name: string,
+    expireAt: Date | null,
+  ): Promise<string> {
+    const key = await this.organizationKey(account.organizationId);
+    if (key.inner().type !== EncryptionType.AesCbc256_HmacSha256_B64) {
+      throw new Error(this.i18nService.t("smUnsupportedOrganizationKey"));
+    }
+    // The format of Bitwarden's access tokens, so these strings must stay
+    const { material, derivedKey } = await this.keyGenerationService.createKeyWithPurpose(
+      128,
+      "sm-access-token",
+      "bitwarden-accesstoken",
+    );
+    const payload = JSON.stringify({ encryptionKey: key.toBase64() });
+    const { id, clientSecret } = await this.send(
+      "POST",
+      `/service-accounts/${account.id}/access-tokens`,
+      {
+        name: await this.encrypt(name, key),
+        encryptedPayload: (await this.encryptService.encryptString(payload, derivedKey))
+          .encryptedString,
+        key: await this.encrypt(derivedKey.toBase64(), key),
+        expireAt: expireAt?.toISOString() ?? null,
+      },
+    );
+    if (!Utils.isGuid(id) || !clientSecret) {
+      throw new Error(this.i18nService.t("smUnusableToken"));
+    }
+    return `0.${id}.${clientSecret}:${Utils.fromBufferToB64(material)}`;
+  }
+
+  async revokeAccessToken(account: SmMachineAccount, tokenId: string): Promise<void> {
+    await this.send(
+      "POST",
+      `/service-accounts/${account.id}/access-tokens/revoke`,
+      { ids: [tokenId] },
+      false,
+    );
+  }
+
+  // Event logs
+
+  async getEvents(
+    organizationId: string,
+    start: string,
+    end: string,
+    continuationToken: string | null,
+  ): Promise<ListResponse<EventResponse>> {
+    const query = new URLSearchParams({ start, end });
+    if (continuationToken) {
+      query.set("continuationToken", continuationToken);
+    }
+    const response = await this.send("GET", `/organizations/${organizationId}/sm-events?${query}`);
+    return new ListResponse(response, EventResponse);
+  }
+
+  // Helpers
+
+  private send(
+    method: "GET" | "POST" | "PUT",
+    path: string,
+    body: unknown = null,
+    hasResponse = true,
+  ): Promise<any> {
+    return this.apiService.send(method, path, body, true, hasResponse);
+  }
+
+  private async inParts<T>(ids: T[], action: (part: T[]) => Promise<any>): Promise<any[]> {
+    const responses = [];
+    for (let start = 0; start < ids.length; start += MAX_IDS) {
+      responses.push(await action(ids.slice(start, start + MAX_IDS)));
+    }
+    return responses;
+  }
+
+  private async deleteMany(path: string, ids: string[]): Promise<void> {
+    const responses = await this.inParts(ids, (part) => this.send("POST", path, part));
+    if (responses.some(({ data }) => data.some(({ error }: any) => error))) {
+      throw new Error(this.i18nService.t("smNotAllDeleted"));
+    }
+  }
+
+  private toAccessRequest(access: SmProjectAccess[]) {
+    return {
+      projectGrantedPolicyRequests: access.map(({ projectId, write }) => ({
+        grantedId: projectId,
+        read: true,
+        write,
+      })),
+    };
+  }
+
+  private async toLinkRequest(link: SmLinkInput, key: OrgKey, saved?: SmSecretLink | null) {
+    const { cipherId, field, fieldName, cipherRevisionDate, keptDifferent } = link;
+    const encryptName = async (name: string) =>
+      name === saved?.fieldName ? saved.encryptedFieldName : await this.encrypt(name, key);
+    return {
+      cipherId,
+      field,
+      fieldName: fieldName == null ? null : await encryptName(fieldName),
+      cipherRevisionDate: cipherRevisionDate.toISOString(),
+      ...(keptDifferent && { keptDifferent }),
+    };
+  }
+
+  private async toLink(link: LinkResponse, key: OrgKey): Promise<SmSecretLink> {
+    return {
+      cipherId: link.cipherId,
+      field: link.field,
+      fieldName: link.fieldName == null ? null : await this.decrypt(link.fieldName, key),
+      state: link.state,
+      encryptedFieldName: link.fieldName,
+      entryTouched: link.entryTouched,
+      passwordDateKnown: link.passwordDateKnown,
+      entryInTrash: link.entryInTrash,
+      keptDifferent: link.keptDifferent,
+      secretChangedDate: link.secretChangedDate,
+      secretChangedByMachineAccountId: link.secretChangedByServiceAccountId,
+      secretChangedByOrganizationUserId: link.secretChangedByOrganizationUserId,
+    };
+  }
+
+  private async organizationKey(organizationId: string): Promise<OrgKey> {
+    const keys = await firstValueFrom(
+      this.accountService.activeAccount$.pipe(
+        getUserId,
+        switchMap((userId) => this.keyService.orgKeys$(userId)),
+      ),
+    );
+    const key = keys?.[organizationId as OrganizationId];
+    if (key == null) {
+      throw new Error(this.i18nService.t("smMissingOrganizationKey"));
+    }
+    return key;
+  }
+
+  private async encrypt(text: string, key: OrgKey): Promise<string> {
+    const encrypted = (await this.encryptService.encryptString(text, key)).encryptedString;
+    if (encrypted == null) {
+      throw new Error(this.i18nService.t("unexpectedError"));
+    }
+    return encrypted;
+  }
+
+  /** `null` when it is damaged or encrypted with another key, so that one such entry doesn't hide all others. */
+  private async decrypt(encrypted: string, key: OrgKey): Promise<string | null> {
+    try {
+      return await this.encryptService.decryptString(new EncString(encrypted), key);
+    } catch {
+      return null;
+    }
+  }
+
+  private displayName(name: string | null): string {
+    return name == null ? this.i18nService.t("errorCannotDecrypt") : visibleText(name);
+  }
+
+  private async toEntries(organizationId: string, entries: EntryResponse[]): Promise<SmEntry[]> {
+    // Otherwise it could end up in another organization when it is saved, or overwrite the change of somebody else
+    if (entries.some((entry) => entry.organizationId !== organizationId || !entry.revisionDate)) {
+      throw new Error(this.i18nService.t("unexpectedError"));
+    }
+    const key = await this.organizationKey(organizationId);
+    return await Promise.all(
+      entries.map(async ({ id, name, revisionDate }) => {
+        const originalName = await this.decrypt(name, key);
+        return {
+          id,
+          organizationId,
+          name: this.displayName(originalName),
+          originalName,
+          revisionDate,
+        };
+      }),
+    );
+  }
+
+  private async toSecrets(
+    organizationId: string,
+    secrets: SecretResponse[],
+  ): Promise<SmSecretListItem[]> {
+    const key = await this.organizationKey(organizationId);
+    // Many secrets are in the same project
+    const projectNames = new Map<string, Promise<string>>();
+    for (const { projects } of secrets) {
+      for (const { id, name } of projects) {
+        if (!projectNames.has(id)) {
+          projectNames.set(
+            id,
+            this.decrypt(name, key).then((name) => this.displayName(name)),
+          );
+        }
+      }
+    }
+    const entries = await this.toEntries(
+      organizationId,
+      secrets.map((secret) => ({ ...secret, name: secret.key })),
+    );
+    return await Promise.all(
+      entries.map(async (entry, index) => {
+        const {
+          projects: [project],
+          creationDate,
+          link,
+        } = secrets[index];
+        return {
+          ...entry,
+          creationDate,
+          link: link && (await this.toLink(link, key)),
+          project: project
+            ? { id: project.id, name: (await projectNames.get(project.id)) ?? "" }
+            : null,
+        };
+      }),
+    );
+  }
+}

@@ -1,0 +1,60 @@
+<form [formGroup]="form" [bitSubmit]="submit" bit-dialog dialogSize="default" [loading]="saving()">
+  <span bitDialogTitle>
+    {{ (token() ? "accessToken" : "createAccessToken") | i18n }}
+    <span class="tw-text-sm tw-normal-case tw-text-muted">{{ account.name }}</span>
+  </span>
+  <div bitDialogContent>
+    @if (token(); as created) {
+      <bit-callout type="warning" [title]="'accessTokenCallOutTitle' | i18n">
+        {{ "smCopyAccessToken" | i18n }}
+      </bit-callout>
+      <bit-form-field disableMargin>
+        <bit-label>{{ "accessToken" | i18n }}</bit-label>
+        <textarea bitInput readonly rows="3" class="tw-font-mono" [value]="created"></textarea>
+        <button
+          type="button"
+          bitSuffix
+          bitIconButton="bwi-clone"
+          [label]="'copyToken' | i18n"
+          (click)="copy(created)"
+        ></button>
+      </bit-form-field>
+    } @else {
+      <bit-callout type="info">{{ "smTokenScopeDesc" | i18n }}</bit-callout>
+      <bit-form-field>
+        <bit-label>{{ "name" | i18n }}</bit-label>
+        <input bitInput appAutofocus type="text" formControlName="name" autocomplete="off" />
+      </bit-form-field>
+      <bit-form-field [disableMargin]="form.value.days !== CUSTOM">
+        <bit-label>{{ "expires" | i18n }}</bit-label>
+        <bit-select formControlName="days">
+          @for (days of [30, 90, 365]; track days) {
+            <bit-option [value]="days" [label]="'days' | i18n: days"></bit-option>
+          }
+          <bit-option [value]="CUSTOM" [label]="'custom' | i18n"></bit-option>
+          <bit-option [value]="null" [label]="'never' | i18n"></bit-option>
+        </bit-select>
+      </bit-form-field>
+      @if (form.value.days === CUSTOM) {
+        <bit-form-field disableMargin>
+          <bit-label>{{ "expirationDate" | i18n }}</bit-label>
+          <input bitInput type="datetime-local" formControlName="date" />
+        </bit-form-field>
+      }
+    }
+  </div>
+  <ng-container bitDialogFooter>
+    @if (token()) {
+      <button type="button" bitButton buttonType="secondary" (click)="close()">
+        {{ "close" | i18n }}
+      </button>
+    } @else {
+      <button type="submit" bitButton bitFormButton buttonType="primary">
+        {{ "createAccessToken" | i18n }}
+      </button>
+      <button type="button" bitButton buttonType="secondary" bitDialogClose>
+        {{ "cancel" | i18n }}
+      </button>
+    }
+  </ng-container>
+</form>

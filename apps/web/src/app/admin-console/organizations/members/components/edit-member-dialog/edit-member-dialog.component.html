@@ -79,29 +79,7 @@
               ></bit-option>
             </bit-select>
           </bit-form-field>
-          @if (organization.useSecretsManager) {
-            <bit-form-control>
-              <input
-                type="checkbox"
-                [disabled]="params.isOnSecretsManagerStandalone || readonly || null"
-                bitCheckbox
-                formControlName="accessSecretsManager"
-              />
-              <bit-label>
-                {{ "userAccessSecretsManagerGA" | i18n }}
-                <a
-                  bitLink
-                  target="_blank"
-                  rel="noreferrer"
-                  appA11yTitle="{{ 'learnMore' | i18n }}"
-                  href="https://bitwarden.com/help/manage-your-organization/#access-to-secrets-manager"
-                  slot="end"
-                >
-                  <i class="bwi bwi-question-circle" aria-hidden="true"></i>
-                </a>
-              </bit-label>
-            </bit-form-control>
-          }
+          <!-- Vaultwarden: no choice for the Secrets Manager here, Owners and Admins have access -->
           @if (organization.usePam && privilegedControlsEnabled()) {
             <bit-form-control>
               <input

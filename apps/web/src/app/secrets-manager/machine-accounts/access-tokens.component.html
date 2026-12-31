@@ -1,0 +1,52 @@
+@if (tokens(); as list) {
+  <button type="button" bitButton buttonType="secondary" startIcon="bwi-plus" (click)="create()">
+    {{ "createAccessToken" | i18n }}
+  </button>
+  @if (list.length === 0) {
+    <p class="tw-mt-4">{{ "accessTokensNoItemsTitle" | i18n }}</p>
+  } @else {
+    <bit-table class="tw-mt-4 tw-block">
+      <ng-container header>
+        <tr>
+          <th bitCell>{{ "name" | i18n }}</th>
+          <th bitCell>{{ "expires" | i18n }}</th>
+          <th bitCell class="tw-w-20"></th>
+        </tr>
+      </ng-container>
+      <ng-template body>
+        @for (token of list; track token.id) {
+          <tr bitRow>
+            <td bitCell class="tw-break-all">{{ token.name }}</td>
+            <td bitCell>
+              @if (token.expireAt == null) {
+                {{ "never" | i18n }}
+              } @else {
+                {{ token.expireAt | date: "medium" }}
+                @if (isExpired(token)) {
+                  <span bitBadge variant="danger">{{ "expired" | i18n }}</span>
+                }
+              }
+            </td>
+            <td bitCell class="tw-text-right">
+              <button
+                type="button"
+                bitIconButton="bwi-close"
+                buttonType="dangerGhost"
+                [label]="('revokeAccessToken' | i18n) + ' ' + token.name"
+                (click)="revoke(token)"
+              ></button>
+            </td>
+          </tr>
+        }
+      </ng-template>
+    </bit-table>
+  }
+} @else if (failed()) {
+  <button type="button" bitButton (click)="load()">{{ "tryAgain" | i18n }}</button>
+} @else {
+  <bit-icon
+    name="bwi-spinner"
+    class="bwi-spin tw-text-muted"
+    [ariaLabel]="'loading' | i18n"
+  ></bit-icon>
+}

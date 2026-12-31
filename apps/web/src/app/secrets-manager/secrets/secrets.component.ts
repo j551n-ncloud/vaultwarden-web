@@ -1,0 +1,147 @@
+import { ScrollingModule } from "@angular/cdk/scrolling";
+import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
+import { Params } from "@angular/router";
+import { lastValueFrom } from "rxjs";
+
+import { NoResults } from "@bitwarden/assets/svg";
+import {
+  CopyClickDirective,
+  ScrollLayoutDirective,
+  SearchModule,
+  SortDirection,
+} from "@bitwarden/components";
+
+import { HeaderModule } from "../../layouts/header/header.module";
+import { SharedModule } from "../../shared";
+import { confirmFor } from "../shared/confirm-dialog.component";
+import { SecretCopyService } from "../shared/secret-copy.service";
+import { SmProject, SmSecretListItem } from "../shared/secrets-manager.models";
+import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { SmListComponent } from "../shared/sm-list.component";
+import { mayDiffer } from "../sync/next-step";
+import { SecretSyncPromptService } from "../sync/secret-sync-prompt.service";
+import { SecretSyncService } from "../sync/secret-sync.service";
+
+import { openSecretDialog } from "./secret-dialog.component";
+import { openSecretVersionsDialog } from "./secret-versions-dialog.component";
+
+type SecretRow = SmSecretListItem & { checked?: boolean };
+
+/** All secrets of the organization, or those of one project. */
+@Component({
+  selector: "app-sm-secrets",
+  templateUrl: "secrets.component.html",
+  imports: [
+    CopyClickDirective,
+    HeaderModule,
+    ScrollingModule,
+    ScrollLayoutDirective,
+    SearchModule,
+    SharedModule,
+  ],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class SecretsComponent extends SmListComponent<SecretRow> {
+  private readonly secretCopyService = inject(SecretCopyService);
+  private readonly secretsManagerService = inject(SecretsManagerService);
+  private readonly secretSyncPromptService = inject(SecretSyncPromptService);
+
+  protected readonly emptyIcon = NoResults;
+  protected readonly project = signal<SmProject | undefined>(undefined);
+  protected readonly mayDiffer = mayDiffer;
+
+  constructor() {
+    super();
+    inject(SecretSyncService)
+      .changed$.pipe(takeUntilDestroyed())
+      .subscribe(() => this.refresh());
+  }
+
+  protected async load({ organizationId, projectId }: Params): Promise<SecretRow[]> {
+    if (this.project()?.id !== projectId) {
+      this.project.set(undefined);
+    }
+    if (projectId == null) {
+      return await this.secretsManagerService.getSecrets(organizationId);
+    }
+    const [projects, secrets] = await Promise.all([
+      this.secretsManagerService.getProjects(organizationId),
+      this.secretsManagerService.getSecrets(organizationId, projectId),
+    ]);
+    // By now, another project may be open
+    if (projectId === this.route.snapshot.params.projectId) {
+      this.project.set(projects.find(({ id }) => id === projectId));
+    }
+    return secrets;
+  }
+
+  protected readonly sortByProject = (a: SecretRow, b: SecretRow, _direction?: SortDirection) =>
+    this.i18nService.collator?.compare(a.project?.name ?? "", b.project?.name ?? "") ?? 0;
+
+  protected async add() {
+    const dialog = openSecretDialog(this.dialogService, {
+      organizationId: this.organizationId,
+      projectId: this.route.snapshot.params.projectId,
+    });
+    if (await lastValueFrom(dialog.closed)) {
+      this.showSaved();
+    }
+  }
+
+  protected async edit({ organizationId, id }: SecretRow) {
+    const dialog = openSecretDialog(this.dialogService, { organizationId, secretId: id });
+    if (await lastValueFrom(dialog.closed)) {
+      this.showSaved();
+    }
+  }
+
+  protected async showVersions(secret: SecretRow) {
+    const dialog = openSecretVersionsDialog(this.dialogService, secret);
+    if (await lastValueFrom(dialog.closed)) {
+      this.showSaved();
+    }
+  }
+
+  private showSaved() {
+    this.refresh();
+    // A connected secret with a new value is a question for the user
+    this.secretSyncPromptService.start();
+  }
+
+  protected sync() {
+    this.secretSyncPromptService.askAgain();
+  }
+
+  protected async copyValue(secret: SecretRow) {
+    await this.secretCopyService.copy(
+      this.secretsManagerService
+        .getSecret(secret.organizationId, secret.id)
+        .then(({ value }) => value),
+    );
+  }
+
+  protected async copyName(secret: SecretRow) {
+    await this.secretCopyService.copy(Promise.resolve(secret.originalName), "name");
+  }
+
+  protected async delete(secrets: SecretRow[]) {
+    if (secrets.length === 0) {
+      return;
+    }
+    const one = secrets.length === 1;
+    const confirmed = await confirmFor(this.dialogService, {
+      titleKey: one ? "deleteSecret" : "deleteSecrets",
+      textKey: "softDeleteSecretWarning",
+      acceptKey: "delete",
+      entries: secrets,
+    });
+    if (!confirmed) {
+      return;
+    }
+    await this.change(async () => {
+      await this.secretsManagerService.deleteSecrets(secrets.map(({ id }) => id));
+      this.showSuccess(one ? "softDeleteSuccessToast" : "softDeletesSuccessToast");
+    });
+  }
+}

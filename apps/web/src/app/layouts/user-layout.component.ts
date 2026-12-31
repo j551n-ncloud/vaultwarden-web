@@ -32,6 +32,7 @@ import { CollectionWebDialogAdapter } from "@bitwarden/web-vault/app/vault/indiv
 
 import { BillingFreeFamiliesNavItemComponent } from "../billing/shared/billing-free-families-nav-item.component";
 import { PamUserNavSlotComponent } from "../pam/user-nav-slot/pam-user-nav-slot.component";
+import { SecretSyncPromptService } from "../secrets-manager/sync/secret-sync-prompt.service";
 
 import { WebLayoutModule } from "./web-layout.module";
 
@@ -64,6 +65,7 @@ export class UserLayoutComponent implements OnInit {
   private readonly policyService = inject(PolicyService);
   private readonly sendPolicyService = inject(SendPolicyService);
   private readonly premiumSubscriptionRoutingService = inject(PremiumSubscriptionRoutingService);
+  private readonly secretSyncPromptService = inject(SecretSyncPromptService);
 
   protected readonly logo = PasswordManagerLogo;
   protected readonly showEmergencyAccess = toSignal(
@@ -116,5 +118,6 @@ export class UserLayoutComponent implements OnInit {
   async ngOnInit() {
     document.body.classList.remove("layout_frontend");
     await this.syncService.fullSync(false);
+    this.secretSyncPromptService.start();
   }
 }

@@ -1,0 +1,134 @@
+<app-header>
+  <bit-search
+    [placeholder]="'searchTrash' | i18n"
+    [formControl]="searchControl"
+    class="tw-grow"
+  ></bit-search>
+</app-header>
+
+@if (state() === "loading") {
+  <bit-icon
+    name="bwi-spinner"
+    class="bwi-spin tw-text-muted"
+    [ariaLabel]="'loading' | i18n"
+  ></bit-icon>
+} @else if (state() === "failed") {
+  <button type="button" bitButton (click)="refresh()">{{ "tryAgain" | i18n }}</button>
+} @else {
+  @if (rows().length === 0) {
+    <bit-status-lockup>
+      <bit-svg slot="graphic" [content]="emptyIcon"></bit-svg>
+      <span slot="title">{{ "secretsTrashNoItemsMessage" | i18n }}</span>
+    </bit-status-lockup>
+  } @else if (filteredCount() === 0) {
+    <p>{{ "noItemsInList" | i18n }}</p>
+  }
+  <!-- The padding on the bottom of the cdk-virtual-scroll-viewport element is required to prevent table row content
+  from overflowing the <main> element. -->
+  <cdk-virtual-scroll-viewport bitScrollLayout [itemSize]="rowHeight" class="tw-pb-8">
+    @if (filteredCount() > 0) {
+      <bit-table [dataSource]="dataSource" layout="fixed">
+        <ng-container header>
+          <tr>
+            <th bitCell class="tw-w-16">
+              <input
+                type="checkbox"
+                bitCheckbox
+                (change)="toggleAll($event)"
+                [attr.aria-label]="'selectAll' | i18n"
+              />
+            </th>
+            <th bitCell bitSortable="name" default>{{ "name" | i18n }}</th>
+            <th bitCell class="tw-hidden md:tw-table-cell tw-w-1/3">{{ "project" | i18n }}</th>
+            <th bitCell class="tw-w-16">
+              <button
+                [bitMenuTriggerFor]="headerMenu"
+                type="button"
+                bitIconButton="bwi-ellipsis-v"
+                size="small"
+                [label]="'options' | i18n"
+              ></button>
+              <bit-menu #headerMenu>
+                <button type="button" bitMenuItem (click)="restore(selected())">
+                  <bit-icon name="bwi-undo" slot="start" />
+                  {{ "restore" | i18n }}
+                </button>
+                <button
+                  type="button"
+                  bitMenuItem
+                  variant="danger"
+                  (click)="deletePermanently(selected())"
+                >
+                  <bit-icon name="bwi-trash" slot="start" />
+                  {{ "permanentlyDelete" | i18n }}
+                </button>
+              </bit-menu>
+            </th>
+          </tr>
+        </ng-container>
+        <ng-template body let-rows$>
+          <tr
+            bitRow
+            *cdkVirtualFor="let secret of rows$; trackBy: trackById"
+            [class]="rowHeightClass"
+          >
+            <td bitCell>
+              <input
+                type="checkbox"
+                bitCheckbox
+                [checked]="secret.checked ?? false"
+                (change)="toggle(secret)"
+                [attr.aria-label]="secret.name"
+              />
+            </td>
+            <td bitCell class="tw-font-medium">
+              <span
+                class="tw-block tw-max-w-full tw-overflow-hidden tw-text-ellipsis tw-whitespace-pre tw-text-start"
+                [title]="secret.name"
+                >{{ secret.name }}</span
+              >
+            </td>
+            <td bitCell class="tw-hidden md:tw-table-cell">
+              @if (secret.project) {
+                <div class="tw-flex">
+                  <span
+                    bitBadge
+                    size="small"
+                    variant="secondary"
+                    class="tw-max-w-full"
+                    maxWidthClass="tw-max-w-full"
+                    >{{ secret.project.name }}</span
+                  >
+                </div>
+              }
+            </td>
+            <td bitCell>
+              <button
+                [bitMenuTriggerFor]="rowMenu"
+                type="button"
+                bitIconButton="bwi-ellipsis-v"
+                size="small"
+                [label]="'options' | i18n"
+              ></button>
+              <bit-menu #rowMenu>
+                <button type="button" bitMenuItem (click)="restore([secret])">
+                  <bit-icon name="bwi-undo" slot="start" />
+                  {{ "restoreSecret" | i18n }}
+                </button>
+                <button
+                  type="button"
+                  bitMenuItem
+                  variant="danger"
+                  (click)="deletePermanently([secret])"
+                >
+                  <bit-icon name="bwi-trash" slot="start" />
+                  {{ "hardDeleteSecret" | i18n }}
+                </button>
+              </bit-menu>
+            </td>
+          </tr>
+        </ng-template>
+      </bit-table>
+    }
+  </cdk-virtual-scroll-viewport>
+}

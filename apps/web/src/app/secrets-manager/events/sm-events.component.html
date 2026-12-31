@@ -1,0 +1,71 @@
+<app-header></app-header>
+
+<form
+  class="tw-mb-4 tw-mt-4 tw-flex tw-flex-wrap tw-items-start"
+  [formGroup]="form"
+  [bitSubmit]="update"
+>
+  <bit-form-field>
+    <bit-label>{{ "from" | i18n }}</bit-label>
+    <input bitInput type="datetime-local" formControlName="start" />
+  </bit-form-field>
+  <span class="tw-mx-2 tw-mt-7 tw-flex tw-h-10 tw-items-center">-</span>
+  <bit-form-field>
+    <bit-label>{{ "to" | i18n }}</bit-label>
+    <input bitInput type="datetime-local" formControlName="end" />
+  </bit-form-field>
+  <button class="tw-mx-3 tw-mt-7" type="submit" bitButton bitFormButton buttonType="primary">
+    {{ "update" | i18n }}
+  </button>
+</form>
+
+@if (loading()) {
+  <bit-icon
+    name="bwi-spinner"
+    class="bwi-spin tw-text-muted"
+    [ariaLabel]="'loading' | i18n"
+  ></bit-icon>
+} @else if (failed()) {
+  <button type="button" bitButton (click)="reload()">{{ "tryAgain" | i18n }}</button>
+} @else {
+  @if (events().length === 0) {
+    <p>{{ "noEventsInList" | i18n }}</p>
+  } @else {
+    <div class="tw-overflow-x-auto">
+      <bit-table>
+        <ng-container header>
+          <tr>
+            <th bitCell>{{ "timestamp" | i18n }}</th>
+            <th bitCell>{{ "smActor" | i18n }}</th>
+            <th bitCell>{{ "event" | i18n }}</th>
+            <th bitCell>{{ "name" | i18n }}</th>
+            <th bitCell>{{ "ipAddress" | i18n }}</th>
+          </tr>
+        </ng-container>
+        <ng-template body>
+          @for (event of events(); track $index) {
+            <tr bitRow alignContent="top">
+              <td bitCell class="tw-whitespace-nowrap">{{ event.date | date: "medium" }}</td>
+              <td bitCell>
+                <bit-icon
+                  [name]="event.isMachine ? 'bwi-wrench' : 'bwi-user'"
+                  class="tw-mr-1 tw-text-muted"
+                  aria-hidden="true"
+                ></bit-icon>
+                {{ event.actor }}
+              </td>
+              <td bitCell>{{ event.message }}</td>
+              <td bitCell class="tw-break-all">{{ event.target }}</td>
+              <td bitCell>{{ event.ip }}</td>
+            </tr>
+          }
+        </ng-template>
+      </bit-table>
+    </div>
+  }
+  @if (continuationToken()) {
+    <button type="button" class="tw-mt-4" bitButton buttonType="primary" [bitAction]="loadMore">
+      {{ "loadMore" | i18n }}
+    </button>
+  }
+}

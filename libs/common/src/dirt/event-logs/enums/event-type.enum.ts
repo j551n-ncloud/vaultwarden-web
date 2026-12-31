@@ -160,6 +160,12 @@ export enum EventType {
   PhishingBlocker_SiteExited = 2401,
   PhishingBlocker_Bypassed = 2402,
 
+  // Vaultwarden's own
+  ServiceAccount_TokenCreated = 2490,
+  ServiceAccount_TokenRevoked = 2491,
+  ServiceAccount_AccessChanged = 2492,
+  ServiceAccount_Renamed = 2493,
+
   Send_Created_Text = 2500,
   Send_Created_Text_WithEmailVerification = 2501,
   Send_Created_Text_WithPasswordProtection = 2502,

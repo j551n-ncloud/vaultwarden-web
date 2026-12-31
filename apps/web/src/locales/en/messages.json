@@ -22067,5 +22067,284 @@
   "cancelAnytime": {
     "message": "Cancel anytime",
     "description": "Reassurance under the Premium upgrade button"
+  },
+  "smMayChangeVault": {
+    "message": "May also change the connected vault entry"
+  },
+  "smMayChangeVaultDesc": {
+    "message": "When this machine account changes a secret, the password in the connected vault entry changes too. Only for entries of this organization. The old password stays in the history of both."
+  },
+  "smConnected": {
+    "message": "Connected with the vault"
+  },
+  "smOutdated": {
+    "message": "Outdated"
+  },
+  "smNotInVault": {
+    "message": "Not in vault"
+  },
+  "smSyncWithVault": {
+    "message": "Sync with the vault"
+  },
+  "smUpdatedFromVault": {
+    "message": "Updated from your vault: $NAMES$",
+    "placeholders": {
+      "names": {
+        "content": "$1",
+        "example": "DB_PASSWORD, API_KEY"
+      }
+    }
+  },
+  "smHiddenInSecretDesc": {
+    "message": "The value in the secret contains characters which you can't see. Only use it in your vault if you expect this."
+  },
+  "smEntryChangedMeanwhile": {
+    "message": "Something was changed in the meantime, so nothing was overwritten."
+  },
+  "smUseInVaultTitle": {
+    "message": "Use the new value in your vault too?"
+  },
+  "smUseInVaultDesc": {
+    "message": "This secret has a new value. Its vault entry still has the old one."
+  },
+  "smWhichValueTitle": {
+    "message": "Which value is right?"
+  },
+  "smWhichValueDesc": {
+    "message": "This secret and its vault entry have different values. Choose the one to use on both sides."
+  },
+  "smVaultEntry": {
+    "message": "Vault entry"
+  },
+  "smSecretChangedBy": {
+    "message": "Changed by"
+  },
+  "smValueInSecret": {
+    "message": "Value in the secret"
+  },
+  "smValueInVault": {
+    "message": "Value in the vault"
+  },
+  "smNoValue": {
+    "message": "No value"
+  },
+  "smVaultKeepsNoHistory": {
+    "message": "The vault only keeps old passwords. The old value of this field is gone when you replace it there."
+  },
+  "smUseInVault": {
+    "message": "Use in the vault"
+  },
+  "smKeepVault": {
+    "message": "Keep the vault as it is"
+  },
+  "smKeepBoth": {
+    "message": "Keep both as they are"
+  },
+  "smUseSecretValue": {
+    "message": "Use the value of the secret"
+  },
+  "smUseVaultValue": {
+    "message": "Use the value of the vault"
+  },
+  "smNoProject": {
+    "message": "No project"
+  },
+  "smNestedProjectHint": {
+    "message": "Nest a project by adding the name of the parent project followed by a \"/\". Example: web/shop"
+  },
+  "smDeleteProjectsDesc": {
+    "message": "Its secrets are kept without a project. Machine accounts lose their access to them."
+  },
+  "smDeleteMachineAccountsDesc": {
+    "message": "The access tokens stop working at once. This can't be undone."
+  },
+  "smDamagedSecretDesc": {
+    "message": "A part of this secret can't be decrypted. That part stays as it is unless you fill it in again."
+  },
+  "smNotAllDeleted": {
+    "message": "Not everything could be deleted. The list shows what is left."
+  },
+  "smMissingOrganizationKey": {
+    "message": "The key of this organization is missing. Log out and log in again."
+  },
+  "smUnsupportedOrganizationKey": {
+    "message": "Access tokens don't support the kind of key which this organization has."
+  },
+  "smControlCharactersTitle": {
+    "message": "Hidden characters"
+  },
+  "smControlCharactersDesc": {
+    "message": "This text contains characters which you can't see. Pasted into a terminal, they can run commands or look different. Only copy it if you expect this."
+  },
+  "smActor": {
+    "message": "Member or machine account"
+  },
+  "smTokenScopeDesc": {
+    "message": "A token contains the key of the whole organization, and only the server limits what it can read. Keep AI agents in an organization of their own."
+  },
+  "smCopyAccessToken": {
+    "message": "Copy it now, it is shown only once."
+  },
+  "smExpirationInPast": {
+    "message": "The expiration date must be in the future."
+  },
+  "smEventSecretRead": {
+    "message": "Accessed secret"
+  },
+  "smEventSecretCreated": {
+    "message": "Created secret"
+  },
+  "smEventSecretEdited": {
+    "message": "Edited secret"
+  },
+  "smEventSecretTrashed": {
+    "message": "Sent secret to trash"
+  },
+  "smEventSecretDeleted": {
+    "message": "Permanently deleted secret"
+  },
+  "smEventSecretRestored": {
+    "message": "Restored secret"
+  },
+  "smEventProjectCreated": {
+    "message": "Created project"
+  },
+  "smEventProjectEdited": {
+    "message": "Edited project"
+  },
+  "smEventProjectDeleted": {
+    "message": "Deleted project"
+  },
+  "smEventMachineAccountCreated": {
+    "message": "Created machine account"
+  },
+  "smEventMachineAccountDeleted": {
+    "message": "Deleted machine account"
+  },
+  "smEventMachineAccountRenamed": {
+    "message": "Renamed machine account"
+  },
+  "smEventTokenCreated": {
+    "message": "Created access token of machine account"
+  },
+  "smEventTokenRevoked": {
+    "message": "Revoked access token of machine account"
+  },
+  "smEventAccessChanged": {
+    "message": "Changed access of machine account"
+  },
+  "smEventOther": {
+    "message": "Event $TYPE$",
+    "placeholders": {
+      "type": {
+        "content": "$1",
+        "example": "2100"
+      }
+    }
+  },
+  "smNotCopied": {
+    "message": "Copying didn't work. Show the text and copy it by hand."
+  },
+  "smChangedMeanwhile": {
+    "message": "Somebody else changed something in the meantime, so nothing was deleted. The list is up to date again."
+  },
+  "smUnusableToken": {
+    "message": "The server's answer is incomplete, so the token can't be used. Revoke it if it is in the list."
+  },
+  "smChooseFromVault": {
+    "message": "Choose from vault"
+  },
+  "smConnectedWith": {
+    "message": "Connected with $NAME$ ($FIELD$)",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      },
+      "field": {
+        "content": "$2"
+      }
+    }
+  },
+  "smDisconnect": {
+    "message": "Disconnect"
+  },
+  "smEntryInTrash": {
+    "message": "Connected with a vault entry in the trash"
+  },
+  "smEntryUnavailable": {
+    "message": "Connected with a vault entry which you can't open"
+  },
+  "smVaultHasNewer": {
+    "message": "The vault has a newer value."
+  },
+  "smUseIt": {
+    "message": "Use it"
+  },
+  "smUseThisVersion": {
+    "message": "Use this version"
+  },
+  "smNewInVault": {
+    "message": "New in the vault"
+  },
+  "smCopiedFromVault": {
+    "message": "Copied from the vault"
+  },
+  "smSince": {
+    "message": "Since"
+  },
+  "smSetBy": {
+    "message": "Set by"
+  },
+  "smPickerSharedHint": {
+    "message": "Everybody who can edit this entry can also change this secret. Machines get a new password at once, other values after the web vault was opened."
+  },
+  "smPickerSharedLaterHint": {
+    "message": "Everybody who can edit this entry can also change this secret. Machines get a new value after the web vault was opened the next time."
+  },
+  "smPickerLaterHint": {
+    "message": "Machines get a new value after the web vault was opened the next time."
+  },
+  "smDuplicateFields": {
+    "message": "Fields with the same name or without one can be copied, but not connected."
+  },
+  "smUnnamedField": {
+    "message": "Field without a name"
+  },
+  "smNoValues": {
+    "message": "This entry has no value which can be used here."
+  },
+  "smPickerMore": {
+    "message": "Only the first $COUNT$ entries are shown. Search to find the others.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "smValueTooLong": {
+    "message": "This value is too long for a secret."
+  },
+  "smPickSeveral": {
+    "message": "Tick one value, or several to create a secret for each of them."
+  },
+  "smNewSecrets": {
+    "message": "New secrets"
+  },
+  "smNewSecretsDesc": {
+    "message": "Each value becomes a secret of its own. You can change the names."
+  },
+  "smNameTaken": {
+    "message": "There is already a secret with this name. Programs can't tell them apart."
+  },
+  "smSameNote": {
+    "message": "Each of these secrets gets the note you wrote."
+  },
+  "smSecretsCreated": {
+    "message": "$COUNT$ secrets created",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   }
 }

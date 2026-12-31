@@ -346,9 +346,8 @@ export class MembersV2Component {
     { initialValue: false },
   );
 
-  protected readonly canUseSecretsManager = computed(
-    () => this.organization()?.useSecretsManager ?? false,
-  );
+  // Vaultwarden: Owners and Admins have access to the Secrets Manager, so there is nothing to activate per member
+  protected readonly canUseSecretsManager = signal(false);
 
   protected readonly canUsePrivilegedControls = computed(
     () => (this.organization()?.usePam ?? false) && this.privilegedControlsFlag(),

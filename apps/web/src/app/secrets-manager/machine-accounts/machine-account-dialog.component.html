@@ -1,0 +1,109 @@
+<form
+  [formGroup]="form"
+  [bitSubmit]="submit"
+  bit-dialog
+  dialogSize="large"
+  [loading]="loading() || guard.saving()"
+>
+  <span bitDialogTitle>
+    {{ (account ? "editMachineAccount" : "addMachineAccount") | i18n }}
+    @if (account) {
+      <span class="tw-text-sm tw-normal-case tw-text-muted">{{ account.name }}</span>
+    }
+  </span>
+  <div bitDialogContent>
+    <bit-tab-group [selectedIndex]="tab()" (selectedIndexChange)="tab.set($event)">
+      <bit-tab [label]="'general' | i18n">
+        <bit-form-field>
+          <bit-label>{{ "machineAccountName" | i18n }}</bit-label>
+          <input bitInput appAutofocus type="text" formControlName="name" autocomplete="off" />
+        </bit-form-field>
+      </bit-tab>
+
+      <bit-tab [label]="'projects' | i18n">
+        <p>{{ "machineAccountProjectsDescription" | i18n }}</p>
+        <div class="tw-flex tw-gap-3">
+          <bit-form-field class="tw-shrink-0 tw-basis-2/5">
+            <bit-label>{{ "permission" | i18n }}</bit-label>
+            <bit-select formControlName="newWrite">
+              <bit-option [value]="false" [label]="'canRead' | i18n"></bit-option>
+              <bit-option [value]="true" [label]="'canReadWrite' | i18n"></bit-option>
+            </bit-select>
+          </bit-form-field>
+          <bit-form-field class="tw-grow">
+            <bit-label>{{ "selectProjects" | i18n }}</bit-label>
+            <bit-multi-select
+              class="tw-w-full"
+              [baseItems]="availableProjects()"
+              [removeSelectedItems]="true"
+              (onItemsConfirmed)="addProjects($event)"
+            ></bit-multi-select>
+          </bit-form-field>
+        </div>
+        <bit-table>
+          <ng-container header>
+            <tr>
+              <th bitCell>{{ "project" | i18n }}</th>
+              <th bitCell>{{ "permission" | i18n }}</th>
+              <th bitCell class="tw-w-20"></th>
+            </tr>
+          </ng-container>
+          <ng-template body>
+            @for (item of access(); track item.projectId) {
+              <tr bitRow>
+                <td bitCell class="tw-w-5/12 tw-break-all">{{ projectName(item.projectId) }}</td>
+                <td bitCell>
+                  <bit-form-field disableMargin>
+                    <bit-select
+                      [ngModel]="item.write"
+                      (ngModelChange)="setWrite(item.projectId, $event)"
+                      [ngModelOptions]="{ standalone: true }"
+                      [attr.aria-label]="projectName(item.projectId)"
+                    >
+                      <bit-option [value]="false" [label]="'canRead' | i18n"></bit-option>
+                      <bit-option [value]="true" [label]="'canReadWrite' | i18n"></bit-option>
+                    </bit-select>
+                  </bit-form-field>
+                </td>
+                <td bitCell class="tw-text-right">
+                  <button
+                    type="button"
+                    bitIconButton="bwi-close"
+                    buttonType="primaryGhost"
+                    [label]="('remove' | i18n) + ' ' + projectName(item.projectId)"
+                    (click)="removeProject(item.projectId)"
+                  ></button>
+                </td>
+              </tr>
+            } @empty {
+              <tr bitRow>
+                <td bitCell colspan="3">
+                  {{ "serviceAccountEmptyProjectAccesspolicies" | i18n }}
+                </td>
+              </tr>
+            }
+          </ng-template>
+        </bit-table>
+        <bit-form-control disableMargin class="tw-mt-6">
+          <bit-switch formControlName="mayChangeVault" id="mayChangeVault"></bit-switch>
+          <bit-label>{{ "smMayChangeVault" | i18n }}</bit-label>
+          <bit-hint>{{ "smMayChangeVaultDesc" | i18n }}</bit-hint>
+        </bit-form-control>
+      </bit-tab>
+
+      @if (account) {
+        <bit-tab [label]="'accessTokens' | i18n">
+          <app-sm-access-tokens [account]="account"></app-sm-access-tokens>
+        </bit-tab>
+      }
+    </bit-tab-group>
+  </div>
+  <ng-container bitDialogFooter>
+    <button type="submit" bitButton bitFormButton buttonType="primary">
+      {{ "save" | i18n }}
+    </button>
+    <button type="button" bitButton buttonType="secondary" bitDialogClose>
+      {{ "cancel" | i18n }}
+    </button>
+  </ng-container>
+</form>

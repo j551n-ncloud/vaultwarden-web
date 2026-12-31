@@ -160,9 +160,8 @@ export class MembersComponent {
 
   protected isProcessing = this.memberActionsService.isProcessing;
 
-  protected readonly canUseSecretsManager: Signal<boolean> = computed(
-    () => this.organization()?.useSecretsManager ?? false,
-  );
+  // Vaultwarden: Owners and Admins have access to the Secrets Manager, so there is nothing to activate per member
+  protected readonly canUseSecretsManager: Signal<boolean> = signal(false);
 
   private readonly privilegedControlsEnabled = toSignal(
     this.configService.getFeatureFlag$(FeatureFlag.Pam),

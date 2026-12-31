@@ -1,0 +1,65 @@
+import { ScrollingModule } from "@angular/cdk/scrolling";
+import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
+import { Params } from "@angular/router";
+
+import { EmptyTrash } from "@bitwarden/assets/svg";
+import { ScrollLayoutDirective, SearchModule } from "@bitwarden/components";
+
+import { HeaderModule } from "../../layouts/header/header.module";
+import { SharedModule } from "../../shared";
+import { confirmFor } from "../shared/confirm-dialog.component";
+import { SmSecretListItem } from "../shared/secrets-manager.models";
+import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { SmListComponent } from "../shared/sm-list.component";
+
+type TrashRow = SmSecretListItem & { checked?: boolean };
+
+@Component({
+  selector: "app-sm-trash",
+  templateUrl: "sm-trash.component.html",
+  imports: [HeaderModule, ScrollingModule, ScrollLayoutDirective, SearchModule, SharedModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class SmTrashComponent extends SmListComponent<TrashRow> {
+  private readonly secretsManagerService = inject(SecretsManagerService);
+
+  protected readonly emptyIcon = EmptyTrash;
+
+  protected async load({ organizationId }: Params): Promise<TrashRow[]> {
+    return await this.secretsManagerService.getTrash(organizationId);
+  }
+
+  protected async restore(secrets: TrashRow[]) {
+    if (secrets.length === 0) {
+      return;
+    }
+    const one = secrets.length === 1;
+    await this.change(async () => {
+      await this.secretsManagerService.restoreSecrets(
+        secrets[0].organizationId,
+        secrets.map(({ id }) => id),
+      );
+      this.showSuccess(one ? "secretRestoredSuccessToast" : "secretsRestoredSuccessToast");
+    });
+  }
+
+  protected async deletePermanently(secrets: TrashRow[]) {
+    if (secrets.length === 0) {
+      return;
+    }
+    const one = secrets.length === 1;
+    const confirmed = await confirmFor(this.dialogService, {
+      titleKey: one ? "hardDeleteSecret" : "hardDeleteSecrets",
+      textKey: one ? "hardDeleteSecretConfirmation" : "hardDeleteSecretsConfirmation",
+      acceptKey: "permanentlyDelete",
+      entries: secrets,
+    });
+    if (!confirmed) {
+      return;
+    }
+    await this.change(async () => {
+      await this.secretsManagerService.deleteSecretsPermanently(secrets[0].organizationId, secrets);
+      this.showSuccess(one ? "hardDeleteSuccessToast" : "hardDeletesSuccessToast");
+    });
+  }
+}

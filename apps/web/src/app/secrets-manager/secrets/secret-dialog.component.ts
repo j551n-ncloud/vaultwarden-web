@@ -1,0 +1,360 @@
+import { CdkTextareaAutosize, TextFieldModule } from "@angular/cdk/text-field";
+import {
+  afterNextRender,
+  afterRenderEffect,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from "@angular/core";
+import { toSignal } from "@angular/core/rxjs-interop";
+import { FormBuilder, Validators } from "@angular/forms";
+import { firstValueFrom } from "rxjs";
+
+import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
+import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
+import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
+import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
+import { DIALOG_DATA, DialogRef, DialogService, ToastService } from "@bitwarden/components";
+import { PasswordRepromptService } from "@bitwarden/vault";
+
+import { SharedModule } from "../../shared";
+import {
+  WebVaultGeneratorDialogAction,
+  WebVaultGeneratorDialogComponent,
+} from "../../vault/components/web-generator-dialog/web-generator-dialog.component";
+import { guardDialog } from "../shared/dialog-guard";
+import { notBlank } from "../shared/not-blank";
+import { SecretCopyService } from "../shared/secret-copy.service";
+import {
+  SmLinkInput,
+  SmProject,
+  SmSecret,
+  SmSecretInput,
+  SmSecretLink,
+} from "../shared/secrets-manager.models";
+import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { getVaultValue, isReadable } from "../shared/vault-value";
+
+import { createSecretsFromVault } from "./secrets-from-vault-dialog.component";
+import { isTooLong, linkTo, loadCiphers, newerVaultValue } from "./vault-entry";
+import { openVaultPickerDialog, VaultPick } from "./vault-picker-dialog.component";
+
+export interface SecretDialogData {
+  organizationId: string;
+  /** Without it, the dialog creates a secret. */
+  secretId?: string;
+  /** Chosen at first for a new secret. */
+  projectId?: string;
+}
+
+/** What a text field makes of a text. */
+const inTextField = (text: string) => text.replace(/\r\n?/g, "\n");
+
+/** Whether somebody changed the text, not only the field its line breaks. */
+const differs = (text: string, original: string) => inTextField(text) !== inTextField(original);
+
+/** Certificates and keys can depend on their line breaks, so an edited text keeps the kind it had. */
+function withLineBreaksOf(original: string, text: string): string {
+  const onlyWindows = original.includes("\r\n") && !/(^|[^\r])\n/.test(original);
+  return onlyWindows ? inTextField(text).replace(/\n/g, "\r\n") : text;
+}
+
+@Component({
+  selector: "app-sm-secret-dialog",
+  templateUrl: "secret-dialog.component.html",
+  imports: [SharedModule, TextFieldModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class SecretDialogComponent {
+  protected readonly data = inject<SecretDialogData>(DIALOG_DATA);
+  private readonly dialogRef = inject<DialogRef<boolean>>(DialogRef);
+  private readonly accountService = inject(AccountService);
+  private readonly cipherService = inject(CipherService);
+  private readonly dialogService = inject(DialogService);
+  private readonly i18nService = inject(I18nService);
+  private readonly passwordRepromptService = inject(PasswordRepromptService);
+  private readonly secretCopyService = inject(SecretCopyService);
+  private readonly secretsManagerService = inject(SecretsManagerService);
+  private readonly toastService = inject(ToastService);
+  private readonly validationService = inject(ValidationService);
+
+  protected readonly loading = signal(true);
+  protected readonly projects = signal<SmProject[]>([]);
+  protected readonly secret = signal<SmSecret | undefined>(undefined);
+  protected readonly valueShown = signal(false);
+  protected readonly damaged = computed(() => {
+    const secret = this.secret();
+    return secret != null && [secret.originalName, secret.value, secret.note].includes(null);
+  });
+
+  protected readonly form = inject(FormBuilder).nonNullable.group({
+    name: ["", [Validators.required, notBlank]],
+    value: ["", Validators.required],
+    projectId: this.data.projectId ?? (null as string | null),
+    note: "",
+  });
+
+  protected readonly guard = guardDialog(() => this.form.dirty);
+
+  private readonly value = toSignal(this.form.controls.value.valueChanges, { initialValue: "" });
+  private readonly valueField = viewChild(CdkTextareaAutosize);
+  /** It can't measure before the form field has put the text field into the page. */
+  protected readonly autosize = signal(false);
+
+  /** What was taken from the vault. It is sent exactly as it is there, not as the field shows it. */
+  private readonly picked = signal<VaultPick | undefined>(undefined);
+  private readonly disconnected = signal(false);
+  /** The entry the secret was connected with when it was loaded. `null` when the user doesn't have it. */
+  private readonly savedEntry = signal<CipherView | null | undefined>(undefined);
+
+  /** A connection which isn't saved yet. It is dropped when the value is changed afterwards. */
+  private readonly newPick = computed(() => {
+    const picked = this.picked();
+    return picked?.link && !differs(this.value(), picked.value) ? picked : undefined;
+  });
+
+  /** What the line below the value says, `null` without one. */
+  protected readonly connection = computed(() => {
+    const newPick = this.newPick();
+    if (newPick) {
+      return this.connectedWith(newPick.cipher, newPick.link!);
+    }
+    const link = this.disconnected() ? null : this.secret()?.link;
+    const cipher = this.savedEntry();
+    if (!link) {
+      return null;
+    }
+    if (link.entryInTrash || cipher?.isDeleted) {
+      return this.i18nService.t("smEntryInTrash");
+    }
+    if (cipher === undefined) {
+      return null;
+    }
+    return cipher && isReadable(cipher)
+      ? this.connectedWith(cipher, link)
+      : this.i18nService.t("smEntryUnavailable");
+  });
+
+  protected readonly vaultHasNewer = computed(() => {
+    const secret = this.secret();
+    const cipher = this.savedEntry();
+    return (
+      !this.newPick() &&
+      !this.disconnected() &&
+      secret != null &&
+      cipher != null &&
+      newerVaultValue(secret, cipher) != null
+    );
+  });
+
+  constructor() {
+    afterNextRender(() => this.autosize.set(true));
+    // The field only sees what is typed into it, and its height depends on whether the text is masked
+    afterRenderEffect(() => {
+      this.loading();
+      this.value();
+      this.valueShown();
+      this.autosize();
+      this.valueField()?.resizeToFitContent(true);
+    });
+    void this.load();
+  }
+
+  private async load() {
+    const { organizationId, secretId } = this.data;
+    try {
+      const [projects, secret] = await Promise.all([
+        this.secretsManagerService.getProjects(organizationId),
+        secretId ? this.secretsManagerService.getSecret(organizationId, secretId) : undefined,
+      ]);
+      const compare = this.i18nService.collator?.compare;
+      this.projects.set(projects.sort((a, b) => compare?.(a.name, b.name) ?? 0));
+      if (secret) {
+        this.secret.set(secret);
+        if (secret.link) {
+          void this.loadEntry(secret.link.cipherId);
+        }
+        this.form.setValue({
+          name: secret.originalName ?? "",
+          value: secret.value ?? "",
+          projectId: secret.project?.id ?? null,
+          note: secret.note ?? "",
+        });
+        // A damaged part stays as it is unless it is filled in
+        const { name, value } = this.form.controls;
+        if (secret.originalName == null) {
+          name.clearValidators();
+          name.updateValueAndValidity();
+        }
+        if (secret.value == null) {
+          value.clearValidators();
+          value.updateValueAndValidity();
+        }
+      } else if (projects.every(({ id }) => id !== this.form.value.projectId)) {
+        this.form.controls.projectId.setValue(null);
+      }
+      this.loading.set(false);
+    } catch (error) {
+      this.validationService.showError(error);
+      await this.dialogRef.close();
+    }
+  }
+
+  private async loadEntry(cipherId: string) {
+    const ciphers = await loadCiphers(this.accountService, this.cipherService);
+    this.savedEntry.set(ciphers.find(({ id }) => id === cipherId) ?? null);
+  }
+
+  private connectedWith(cipher: CipherView, { field, fieldName }: SmLinkInput | SmSecretLink) {
+    const label = field === "custom" ? (fieldName ?? "") : this.i18nService.t(field);
+    return this.i18nService.t("smConnectedWith", cipher.name, label);
+  }
+
+  protected async chooseFromVault() {
+    const { organizationId, secretId } = this.data;
+    const dialog = openVaultPickerDialog(this.dialogService, {
+      organizationId,
+      multiple: secretId == null,
+    });
+    const picked = await firstValueFrom(dialog.closed);
+    if (!picked?.length) {
+      return;
+    }
+    if (picked.length === 1) {
+      this.fill(picked[0]);
+      return;
+    }
+    const { name, projectId, note } = this.form.getRawValue();
+    const created = await createSecretsFromVault(this.dialogService, {
+      organizationId,
+      projects: this.projects(),
+      picked,
+      name,
+      projectId,
+      note,
+    });
+    // Otherwise the user is back here, with everything typed before
+    if (created) {
+      await this.dialogRef.close(true);
+    }
+  }
+
+  protected async useVaultValue() {
+    const link = this.secret()?.link;
+    const cipher = this.savedEntry();
+    if (!link || !cipher || !(await this.passwordRepromptService.passwordRepromptCheck(cipher))) {
+      return;
+    }
+    const value = getVaultValue(cipher, link);
+    if (value == null) {
+      return;
+    }
+    if (isTooLong(value)) {
+      this.toastService.showToast({
+        variant: "error",
+        message: this.i18nService.t("smValueTooLong"),
+      });
+      return;
+    }
+    this.fill({ cipher, value, link: linkTo(cipher, link) });
+  }
+
+  private fill(picked: VaultPick) {
+    this.picked.set(picked);
+    this.form.controls.value.setValue(picked.value);
+    this.form.controls.value.markAsDirty();
+  }
+
+  protected disconnect() {
+    this.picked.update((picked) => picked && { ...picked, link: null });
+    this.disconnected.set(true);
+    this.form.controls.value.markAsDirty();
+  }
+
+  protected async generate() {
+    const dialog = WebVaultGeneratorDialogComponent.open(this.dialogService, {
+      data: { type: "password" },
+    });
+    const result = await firstValueFrom(dialog.closed);
+    if (result?.action === WebVaultGeneratorDialogAction.Selected && result.generatedValue) {
+      this.form.controls.value.setValue(result.generatedValue);
+      this.form.controls.value.markAsDirty();
+    }
+  }
+
+  protected async copyValue() {
+    const { value } = this.form.getRawValue();
+    const secret = this.secret();
+    const isDamaged = value === "" && secret != null && secret.value == null;
+    await this.secretCopyService.copy(Promise.resolve(isDamaged ? null : value));
+  }
+
+  protected readonly submit = async () => {
+    this.form.markAllAsTouched();
+    if (this.loading() || this.guard.saving() || this.form.invalid) {
+      return;
+    }
+    const secret = this.secret();
+    await this.guard.save(async () => {
+      if (secret) {
+        const changes = this.changes(secret);
+        if (Object.keys(changes).length > 0) {
+          await this.secretsManagerService.updateSecret(secret, changes);
+        }
+      } else {
+        const input = this.form.getRawValue();
+        const link = this.newPick()?.link;
+        await this.secretsManagerService.createSecret(this.data.organizationId, {
+          ...input,
+          value: this.pickedValue(input.value) ?? input.value,
+          ...(link && { link }),
+        });
+      }
+    });
+    this.toastService.showToast({
+      variant: "success",
+      message: this.i18nService.t(secret ? "secretEdited" : "secretCreated"),
+    });
+    await this.dialogRef.close(true);
+  };
+
+  /** The value from the vault, as long as the field still shows it. */
+  private pickedValue(value: string): string | undefined {
+    const picked = this.picked();
+    return picked && !differs(value, picked.value) ? picked.value : undefined;
+  }
+
+  /**
+   * `undefined` leaves the connection as it is. A value without it then counts as changed here, and the user is asked
+   * about that later.
+   */
+  private linkChange(secret: SmSecret): SmLinkInput | null | undefined {
+    return this.newPick()?.link ?? (this.disconnected() && secret.link ? null : undefined);
+  }
+
+  private changes(secret: SmSecret): Partial<SmSecretInput> {
+    const { name, value, projectId, note } = this.form.getRawValue();
+    const picked = this.pickedValue(value);
+    const newValue =
+      picked ??
+      (differs(value, secret.value ?? "")
+        ? withLineBreaksOf(secret.value ?? "", value)
+        : undefined);
+    const link = this.linkChange(secret);
+    return {
+      ...(name !== (secret.originalName ?? "") && { name }),
+      ...(newValue !== undefined && newValue !== secret.value && { value: newValue }),
+      ...(projectId !== (secret.project?.id ?? null) && { projectId }),
+      ...(differs(note, secret.note ?? "") && { note: withLineBreaksOf(secret.note ?? "", note) }),
+      ...(link !== undefined && { link }),
+    };
+  }
+}
+
+/** Closes with `true` when something was saved. */
+export const openSecretDialog = (dialogService: DialogService, data: SecretDialogData) =>
+  dialogService.open<boolean, SecretDialogData>(SecretDialogComponent, { data });
