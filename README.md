@@ -22,8 +22,8 @@ The branch `secrets-manager` contains the changes. Its base is the version v2026
 
 ## Build and test
 
-Use the guide in the server repository:
-[tools/release/README.md](https://github.com/j551n-ncloud/vaultwarden-sm/blob/secrets-manager/tools/release/README.md).
+Use the guide in the repository of the tools:
+[vaultwarden-sm-tools, release](https://github.com/j551n-ncloud/vaultwarden-sm-tools/blob/main/release/README.md).
 That guide builds one Docker image with the server and this web vault.
 
 To build only the web vault, do these steps:
