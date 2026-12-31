@@ -22296,10 +22296,10 @@
     "message": "Gesetzt von"
   },
   "smPickerSharedHint": {
-    "message": "Wer diesen Eintrag bearbeiten kann, kann auch dieses Geheimnis ändern. Maschinen bekommen ein neues Passwort sofort, andere Werte, nachdem der Web-Tresor geöffnet wurde."
+    "message": "Wer diesen Eintrag bearbeiten kann, kann auch dieses Geheimnis ändern. Maschinen bekommen einen neuen Wert sofort."
   },
-  "smPickerSharedLaterHint": {
-    "message": "Wer diesen Eintrag bearbeiten kann, kann auch dieses Geheimnis ändern. Maschinen bekommen einen neuen Wert, nachdem der Web-Tresor das nächste Mal geöffnet wurde."
+  "smPickerCopyHint": {
+    "message": "Dieser Eintrag gehört zu einer anderen Organisation, deshalb wird der Wert nur kopiert und bleibt nicht synchron. Geheimnisse können nur mit Einträgen ihrer eigenen Organisation oder deines eigenen Tresors verbunden werden."
   },
   "smPickerLaterHint": {
     "message": "Maschinen bekommen einen neuen Wert, nachdem der Web-Tresor das nächste Mal geöffnet wurde."
@@ -22346,5 +22346,44 @@
         "content": "$1"
       }
     }
+  },
+  "smExpiresOn": {
+    "message": "Läuft ab: $DATE$",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "Jan 5, 2027"
+      }
+    }
+  },
+  "smCertificateExpires": {
+    "message": "Das Zertifikat läuft am $DATE$ ab",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "Jan 5, 2027"
+      }
+    }
+  },
+  "smCertificateExpired": {
+    "message": "Das Zertifikat ist am $DATE$ abgelaufen",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "Jan 5, 2027"
+      }
+    }
+  },
+  "smExpiringSoon": {
+    "message": "Diese Zertifikate laufen bald ab: $NAMES$",
+    "placeholders": {
+      "names": {
+        "content": "$1",
+        "example": "TLS_CERT (05.01.2027)"
+      }
+    }
+  },
+  "smNotAPrivateKey": {
+    "message": "Es funktioniert nur ein privater Schlüssel im OpenSSH- oder PKCS#8-Format ohne Passphrase, deshalb wurde nichts geändert."
   }
 }

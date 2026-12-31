@@ -24,7 +24,7 @@ import { PasswordRepromptService } from "@bitwarden/vault";
 
 import { SharedModule } from "../../shared";
 import { SmLinkField, SmLinkInput } from "../shared/secrets-manager.models";
-import { getVaultValue, isReadable } from "../shared/vault-value";
+import { FIELD_KEYS, getVaultValue, isReadable } from "../shared/vault-value";
 
 import { isTooLong, linkTo, loadCiphers } from "./vault-entry";
 
@@ -41,7 +41,10 @@ export interface VaultPickerData {
 export interface VaultPick {
   cipher: CipherView;
   value: string;
-  /** `null` when the value can only be copied, since the field can't be found again by its name. */
+  /**
+   * `null` when the value can only be copied: the entry is of another organization, or the field can't be found again by
+   * its name.
+   */
   link: SmLinkInput | null;
 }
 
@@ -119,10 +122,7 @@ export class VaultPickerDialogComponent {
     if (!cipher?.organizationId) {
       return "smPickerLaterHint";
     }
-    // Only a password of the same organization reaches machines without the web vault
-    return cipher.organizationId === this.data.organizationId && cipher.type === CipherType.Login
-      ? "smPickerSharedHint"
-      : "smPickerSharedLaterHint";
+    return this.canConnect(cipher) ? "smPickerSharedHint" : "smPickerCopyHint";
   });
 
   constructor() {
@@ -190,16 +190,22 @@ export class VaultPickerDialogComponent {
 
   private async close(fields: PickerField[]) {
     const cipher = this.chosen()!;
+    const canConnect = this.canConnect(cipher);
     await this.dialogRef.close(
       fields.map(({ field, fieldName, label, value, connectable }) => ({
         cipher,
         value,
-        link: connectable ? linkTo(cipher, { field, fieldName }) : null,
+        link: canConnect && connectable ? linkTo(cipher, { field, fieldName }) : null,
         field,
         fieldName,
         label,
       })),
     );
+  }
+
+  /** Only entries of the organization of the secret, and the user's own ones. */
+  private canConnect({ organizationId }: CipherView): boolean {
+    return !organizationId || organizationId === this.data.organizationId;
   }
 
   private subtitle(cipher: CipherView): string {
@@ -213,10 +219,10 @@ export class VaultPickerDialogComponent {
     const custom = (cipher.fields ?? []).filter(
       ({ type }) => type === FieldType.Text || type === FieldType.Hidden,
     );
-    const standard = (["password", "username", "notes"] as const).map((field) => ({
+    const standard = (["password", "username", "privateKey", "notes"] as const).map((field) => ({
       field,
       fieldName: null as string | null,
-      label: this.i18nService.t(field),
+      label: this.i18nService.t(FIELD_KEYS[field]),
       value: getVaultValue(cipher, { field, fieldName: null }),
       connectable: true,
     }));

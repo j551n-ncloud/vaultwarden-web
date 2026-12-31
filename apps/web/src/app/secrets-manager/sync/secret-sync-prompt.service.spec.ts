@@ -7,6 +7,7 @@ import { AccountService } from "@bitwarden/common/auth/abstractions/account.serv
 import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
 import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
+import { UserId } from "@bitwarden/common/types/guid";
 import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
 import { DialogService, ToastService } from "@bitwarden/components";
 import { LogService } from "@bitwarden/logging";
@@ -21,7 +22,13 @@ const question = (id: string, revisionDate = "1") =>
     entry: { revisionDate: new Date(0) },
   }) as unknown as SyncQuestion;
 
-const nothing = { updated: [] as string[], questions: [] as SyncQuestion[] };
+const nothing = {
+  userId: "user" as UserId,
+  updated: [] as string[],
+  questions: [] as SyncQuestion[],
+  expiring: [] as { name: string; date: Date }[],
+  complete: true,
+};
 
 describe("SecretSyncPromptService", () => {
   let service: SecretSyncPromptService;
@@ -99,15 +106,15 @@ describe("SecretSyncPromptService", () => {
     service.start();
     await wait();
     status$.next(AuthenticationStatus.Locked);
-    finish({ updated: [], questions: [question("a")] });
+    finish({ ...nothing, questions: [question("a")] });
     await wait();
     expect(dialogService.open).not.toHaveBeenCalled();
   });
 
   it("asks one after the other, and not again what was postponed", async () => {
     secretSyncService.sync
-      .mockResolvedValueOnce({ updated: [], questions: [question("a"), question("b")] })
-      .mockResolvedValue({ updated: [], questions: [question("b")] });
+      .mockResolvedValueOnce({ ...nothing, questions: [question("a"), question("b")] })
+      .mockResolvedValue({ ...nothing, questions: [question("b")] });
     service.start();
     await wait();
     expect(asked()).toEqual(["a"]);
@@ -122,7 +129,7 @@ describe("SecretSyncPromptService", () => {
     service.askAgain();
     await wait();
     await answer(undefined);
-    secretSyncService.sync.mockResolvedValue({ updated: [], questions: [question("b", "2")] });
+    secretSyncService.sync.mockResolvedValue({ ...nothing, questions: [question("b", "2")] });
     service.start();
     await wait();
     expect(asked()).toEqual(["a", "b", "b", "b"]);
@@ -147,5 +154,84 @@ describe("SecretSyncPromptService", () => {
     expect(toastService.showToast.mock.calls).toEqual([
       [{ variant: "success", message: "smUpdatedFromVault,A, B, C +2" }],
     ]);
+  });
+
+  describe("certificates which run out soon", () => {
+    const expiring = ["A", "B", "C", "D"].map((name) => ({
+      name,
+      date: new Date("2027-01-05T12:00:00Z"),
+    }));
+    const warnings = () =>
+      toastService.showToast.mock.calls.filter(([{ variant }]) => variant === "warning");
+    const unlockAgain = async () => {
+      status$.next(AuthenticationStatus.Locked);
+      status$.next(AuthenticationStatus.Unlocked);
+      await wait();
+    };
+
+    it("warns once after each unlock", async () => {
+      secretSyncService.sync.mockResolvedValue({ ...nothing, expiring });
+      service.start();
+      await wait();
+      service.askAgain();
+      await wait();
+      expect(warnings()).toEqual([
+        [
+          {
+            variant: "warning",
+            message: "smExpiringSoon,A (Jan 5, 2027), B (Jan 5, 2027), C (Jan 5, 2027) +1",
+          },
+        ],
+      ]);
+
+      await unlockAgain();
+      expect(warnings()).toHaveLength(2);
+    });
+
+    it("warns later when the first sync failed", async () => {
+      secretSyncService.sync
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValueOnce({ ...nothing, complete: false })
+        .mockResolvedValue({ ...nothing, expiring });
+      service.start();
+      await wait();
+      service.start();
+      await wait();
+      expect(warnings()).toHaveLength(0);
+      service.start();
+      await wait();
+      expect(warnings()).toHaveLength(1);
+    });
+
+    it("doesn't warn later about what was added after the vault was opened", async () => {
+      service.start();
+      await wait();
+      secretSyncService.sync.mockResolvedValue({ ...nothing, expiring });
+      service.start();
+      await wait();
+      expect(warnings()).toHaveLength(0);
+    });
+
+    it("shows no names of somebody else", async () => {
+      secretSyncService.sync.mockResolvedValue({
+        ...nothing,
+        userId: "other" as UserId,
+        expiring,
+      });
+      service.start();
+      await wait();
+      expect(warnings()).toHaveLength(0);
+    });
+
+    it("shows nothing when the vault was locked meanwhile", async () => {
+      let finish!: (result: typeof nothing) => void;
+      secretSyncService.sync.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+      service.start();
+      await wait();
+      status$.next(AuthenticationStatus.Locked);
+      finish({ ...nothing, expiring });
+      await wait();
+      expect(warnings()).toHaveLength(0);
+    });
   });
 });

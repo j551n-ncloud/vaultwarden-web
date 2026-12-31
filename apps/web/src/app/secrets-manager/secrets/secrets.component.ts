@@ -14,6 +14,7 @@ import {
 
 import { HeaderModule } from "../../layouts/header/header.module";
 import { SharedModule } from "../../shared";
+import { expiryState } from "../shared/certificate-expiry";
 import { confirmFor } from "../shared/confirm-dialog.component";
 import { SecretCopyService } from "../shared/secret-copy.service";
 import { SmProject, SmSecretListItem } from "../shared/secrets-manager.models";
@@ -50,6 +51,7 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
   protected readonly emptyIcon = NoResults;
   protected readonly project = signal<SmProject | undefined>(undefined);
   protected readonly mayDiffer = mayDiffer;
+  protected readonly expiryState = expiryState;
 
   constructor() {
     super();

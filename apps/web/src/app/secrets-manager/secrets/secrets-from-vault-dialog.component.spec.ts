@@ -124,6 +124,23 @@ describe("secrets from the vault", () => {
     expect(dialogRef.close).toHaveBeenCalledWith(true);
   });
 
+  it("keeps the project from the first created secret on", async () => {
+    const dialog = await open();
+    secretsManagerService.createSecret.mockRejectedValueOnce(new Error("offline"));
+    await expect(dialog.submit()).rejects.toThrow("offline");
+    expect(dialog.form.controls.projectId.disabled).toBe(false);
+
+    secretsManagerService.createSecret
+      .mockResolvedValueOnce()
+      .mockRejectedValueOnce(new Error("offline"));
+    await expect(dialog.submit()).rejects.toThrow("offline");
+    expect(dialog.form.controls.projectId.disabled).toBe(true);
+
+    await dialog.submit();
+
+    expect(sent().map(({ projectId }) => projectId)).toEqual(["p1", "p1", "p1", "p1", "p1"]);
+  });
+
   it("shows a name as taken when it was saved although the answer got lost", async () => {
     const dialog = await open();
     secretsManagerService.createSecret.mockRejectedValueOnce(new Error("offline"));

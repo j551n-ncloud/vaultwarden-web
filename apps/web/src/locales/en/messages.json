@@ -22296,10 +22296,10 @@
     "message": "Set by"
   },
   "smPickerSharedHint": {
-    "message": "Everybody who can edit this entry can also change this secret. Machines get a new password at once, other values after the web vault was opened."
+    "message": "Everybody who can edit this entry can also change this secret. Machines get a new value at once."
   },
-  "smPickerSharedLaterHint": {
-    "message": "Everybody who can edit this entry can also change this secret. Machines get a new value after the web vault was opened the next time."
+  "smPickerCopyHint": {
+    "message": "This entry belongs to another organization, so the value is only copied and doesn't stay in sync. Secrets can only be connected to entries of their own organization or of your own vault."
   },
   "smPickerLaterHint": {
     "message": "Machines get a new value after the web vault was opened the next time."
@@ -22346,5 +22346,44 @@
         "content": "$1"
       }
     }
+  },
+  "smExpiresOn": {
+    "message": "Expires $DATE$",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "Jan 5, 2027"
+      }
+    }
+  },
+  "smCertificateExpires": {
+    "message": "The certificate expires on $DATE$",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "Jan 5, 2027"
+      }
+    }
+  },
+  "smCertificateExpired": {
+    "message": "The certificate expired on $DATE$",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "Jan 5, 2027"
+      }
+    }
+  },
+  "smExpiringSoon": {
+    "message": "Certificates which expire soon: $NAMES$",
+    "placeholders": {
+      "names": {
+        "content": "$1",
+        "example": "TLS_CERT (Jan 5, 2027)"
+      }
+    }
+  },
+  "smNotAPrivateKey": {
+    "message": "Only a private key in the OpenSSH or PKCS#8 format without a passphrase works, so nothing was changed."
   }
 }

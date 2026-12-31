@@ -1,0 +1,116 @@
+import { TestBed } from "@angular/core/testing";
+import { mock, MockProxy } from "jest-mock-extended";
+import { of } from "rxjs";
+
+import { ApiService } from "@bitwarden/common/abstractions/api.service";
+import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
+import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
+import { KeyService } from "@bitwarden/key-management";
+// eslint-disable-next-line no-restricted-imports
+import { EncryptService, KeyGenerationService } from "@bitwarden/legacy-crypto";
+
+import { SmSecretListItem } from "./secrets-manager.models";
+import { SecretsManagerService } from "./secrets-manager.service";
+
+// A throwaway certificate made for this test
+const CERTIFICATE = `-----BEGIN CERTIFICATE-----
+MIIBiDCCAS+gAwIBAgIUIqaWWnyvQaIcfMGVb3b7dR7p0UgwCgYIKoZIzj0EAwIw
+GTEXMBUGA1UEAwwOZWMuZXhhbXBsZS5jb20wIBcNMjYwMTAxMDAwMDAwWhgPMjA1
+MDAxMDEwMDAwMDBaMBkxFzAVBgNVBAMMDmVjLmV4YW1wbGUuY29tMFkwEwYHKoZI
+zj0CAQYIKoZIzj0DAQcDQgAEm6qtG5cVTgFqiSZYgXDSaqf3CZOM3MosUeKtI2AB
+8tl03qkQaMMhck883CdHUuZx8ttcBfU+7GaKQ93yLLhU/aNTMFEwHQYDVR0OBBYE
+FMz1KGSoBpcLtDvkqtwNR5xoSjOfMB8GA1UdIwQYMBaAFMz1KGSoBpcLtDvkqtwN
+R5xoSjOfMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgFOdZH1XH
+fStgTIHDHuEJAZ7QB0ARZb1wrjJp928m138CICl/l1mycQ+3eIn3HxWEveOPXk83
+rff2IeVcHT1JYOWa
+-----END CERTIFICATE-----`;
+
+const secret = {
+  id: "s1",
+  organizationId: "o1",
+  revisionDate: "1",
+  link: null,
+} as SmSecretListItem;
+
+describe("SecretsManagerService", () => {
+  let service: SecretsManagerService;
+  let apiService: MockProxy<ApiService>;
+
+  beforeEach(() => {
+    apiService = mock<ApiService>();
+    const keyService = mock<KeyService>();
+    keyService.orgKeys$.mockReturnValue(of({ o1: {} } as any));
+    // Encrypting only marks the text, so that the requests can be read
+    const encryptService = mock<EncryptService>();
+    encryptService.encryptString.mockImplementation(
+      async (value) => ({ encryptedString: `enc:${value}` }) as any,
+    );
+    encryptService.decryptString.mockImplementation(async (value: any) => value.encryptedString);
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
+        { provide: ApiService, useValue: apiService },
+        { provide: EncryptService, useValue: encryptService },
+        { provide: I18nService, useValue: { t: (key: string) => key } },
+        { provide: KeyGenerationService, useValue: mock<KeyGenerationService>() },
+        { provide: KeyService, useValue: keyService },
+      ],
+    });
+    service = TestBed.inject(SecretsManagerService);
+  });
+
+  const sent = () => apiService.send.mock.calls[0][2] as unknown as Record<string, unknown>;
+  const input = { name: "TLS", note: "", projectId: null as string | null };
+  const expiryDate = "enc:2050-01-01T00:00:00Z";
+
+  it("sends the expiry date with every value of a certificate", async () => {
+    await service.createSecret("o1", { ...input, value: CERTIFICATE });
+    expect(sent().expiryDate).toBe(expiryDate);
+
+    apiService.send.mockClear();
+    await service.updateSecret(secret, { value: CERTIFICATE });
+    expect(sent().expiryDate).toBe(expiryDate);
+  });
+
+  it("sends no date without a certificate or without a value", async () => {
+    await service.createSecret("o1", { ...input, value: "hunter2" });
+    expect(sent()).not.toHaveProperty("expiryDate");
+
+    apiService.send.mockClear();
+    await service.updateSecret(secret, { value: "hunter2" });
+    expect(sent()).not.toHaveProperty("expiryDate");
+
+    apiService.send.mockClear();
+    await service.updateSecret(secret, { note: CERTIFICATE });
+    expect(sent()).not.toHaveProperty("expiryDate");
+  });
+
+  it.each([
+    [1, "smChangedMeanwhile"],
+    [2, "smNotAllDeleted"],
+  ])("says what was deleted when request %i of the trash fails", async (failing, message) => {
+    const secrets = Array.from({ length: 501 }, (_, index) => ({ ...secret, id: `s${index}` }));
+    let requests = 0;
+    apiService.send.mockImplementation(async (method) => {
+      if (method === "GET") {
+        return { secrets };
+      }
+      if (++requests === failing) {
+        throw new ErrorResponse({ Message: "changed" }, 409);
+      }
+    });
+
+    await expect(service.deleteSecretsPermanently("o1", secrets)).rejects.toThrow(message);
+  });
+
+  it("sends the position of a custom field, and only of one", async () => {
+    const link = { cipherId: "c1", fieldName: "token", cipherRevisionDate: new Date(0) };
+    await service.updateSecret(secret, { link: { ...link, field: "custom", fieldPosition: 2 } });
+    expect(sent().link).toMatchObject({ fieldPosition: 2 });
+
+    apiService.send.mockClear();
+    await service.updateSecret(secret, { link: { ...link, field: "notes", fieldName: null } });
+    expect(sent().link).not.toHaveProperty("fieldPosition");
+  });
+});

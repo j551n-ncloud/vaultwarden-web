@@ -26,6 +26,7 @@ import {
   WebVaultGeneratorDialogAction,
   WebVaultGeneratorDialogComponent,
 } from "../../vault/components/web-generator-dialog/web-generator-dialog.component";
+import { certificateExpiry, expiryState } from "../shared/certificate-expiry";
 import { guardDialog } from "../shared/dialog-guard";
 import { notBlank } from "../shared/not-blank";
 import { SecretCopyService } from "../shared/secret-copy.service";
@@ -37,7 +38,7 @@ import {
   SmSecretLink,
 } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
-import { getVaultValue, isReadable } from "../shared/vault-value";
+import { FIELD_KEYS, getVaultValue, isReadable } from "../shared/vault-value";
 
 import { createSecretsFromVault } from "./secrets-from-vault-dialog.component";
 import { isTooLong, linkTo, loadCiphers, newerVaultValue } from "./vault-entry";
@@ -101,6 +102,11 @@ export class SecretDialogComponent {
   protected readonly guard = guardDialog(() => this.form.dirty);
 
   private readonly value = toSignal(this.form.controls.value.valueChanges, { initialValue: "" });
+  /** Of the value as it is in the field, also before it is saved. */
+  protected readonly expiry = computed(() => {
+    const date = certificateExpiry(this.value());
+    return date && { date, state: expiryState(date) };
+  });
   private readonly valueField = viewChild(CdkTextareaAutosize);
   /** It can't measure before the form field has put the text field into the page. */
   protected readonly autosize = signal(false);
@@ -210,7 +216,7 @@ export class SecretDialogComponent {
   }
 
   private connectedWith(cipher: CipherView, { field, fieldName }: SmLinkInput | SmSecretLink) {
-    const label = field === "custom" ? (fieldName ?? "") : this.i18nService.t(field);
+    const label = field === "custom" ? (fieldName ?? "") : this.i18nService.t(FIELD_KEYS[field]);
     return this.i18nService.t("smConnectedWith", cipher.name, label);
   }
 

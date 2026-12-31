@@ -1,5 +1,6 @@
 import { Dialog } from "@angular/cdk/dialog";
-import { inject, Injectable } from "@angular/core";
+import { DatePipe } from "@angular/common";
+import { inject, Injectable, LOCALE_ID } from "@angular/core";
 import {
   debounceTime,
   concatMap,
@@ -26,9 +27,14 @@ import { DialogService, ToastService } from "@bitwarden/components";
 import { LogService } from "@bitwarden/logging";
 
 import { openSecretSyncDialog } from "./secret-sync-dialog.component";
-import { SecretSyncService, SyncQuestion } from "./secret-sync.service";
+import { SecretSyncService, SyncQuestion, SyncResult } from "./secret-sync.service";
 
 const MAX_NAMES = 3;
+
+const shortList = (names: string[]) => {
+  const more = names.length - MAX_NAMES;
+  return names.slice(0, MAX_NAMES).join(", ") + (more > 0 ? ` +${more}` : "");
+};
 
 const newestRevision = (entries: CipherView[]) =>
   entries.reduce((newest, { revisionDate }) => Math.max(newest, revisionDate.getTime()), 0);
@@ -37,7 +43,10 @@ const newestRevision = (entries: CipherView[]) =>
 const keyOf = ({ secret, entry }: SyncQuestion) =>
   [secret.id, secret.revisionDate, entry.revisionDate.getTime()].join();
 
-/** Syncs when the vault is opened and after each change of an entry, and asks what the sync can't decide. */
+/**
+ * Syncs when the vault is opened and after each change of an entry, asks what the sync can't decide, and warns about
+ * certificates once after each unlock.
+ */
 @Injectable({ providedIn: "root" })
 export class SecretSyncPromptService {
   private readonly accountService = inject(AccountService);
@@ -49,8 +58,10 @@ export class SecretSyncPromptService {
   private readonly logService = inject(LogService);
   private readonly secretSyncService = inject(SecretSyncService);
   private readonly toastService = inject(ToastService);
+  private readonly datePipe = new DatePipe(inject(LOCALE_ID));
 
   private started = false;
+  private warned = false;
   private unlockedUserId: UserId | null = null;
   private readonly requested = new Subject<void>();
   private readonly postponed = new Set<string>();
@@ -77,6 +88,7 @@ export class SecretSyncPromptService {
       tap((userId) => {
         this.unlockedUserId = userId;
         this.postponed.clear();
+        this.warned = false;
       }),
     );
     const entriesChanged$ = unlockedUserId$.pipe(
@@ -106,8 +118,10 @@ export class SecretSyncPromptService {
     try {
       let question: SyncQuestion | undefined;
       do {
-        const { updated, questions } = await this.secretSyncService.sync();
+        const result = await this.secretSyncService.sync();
+        const { updated, questions } = result;
         this.showUpdated(updated);
+        this.warnAboutExpiring(result);
         // One after the other, and with the values as they are then
         question = questions.find((question) => !this.postponed.has(keyOf(question)));
         if (question) {
@@ -133,13 +147,28 @@ export class SecretSyncPromptService {
     if (names.length === 0) {
       return;
     }
-    const more = names.length - MAX_NAMES;
     this.toastService.showToast({
       variant: "success",
-      message: this.i18nService.t(
-        "smUpdatedFromVault",
-        names.slice(0, MAX_NAMES).join(", ") + (more > 0 ? ` +${more}` : ""),
-      ),
+      message: this.i18nService.t("smUpdatedFromVault", shortList(names)),
+    });
+  }
+
+  private warnAboutExpiring({ userId, expiring, complete }: SyncResult) {
+    // Not the names of somebody who has locked or logged out meanwhile
+    if (this.warned || this.unlockedUserId !== userId) {
+      return;
+    }
+    // When something failed and nothing was found, the next sync looks again
+    this.warned = complete || expiring.length > 0;
+    if (expiring.length === 0) {
+      return;
+    }
+    const names = expiring.map(
+      ({ name, date }) => `${name} (${this.datePipe.transform(date, "mediumDate")})`,
+    );
+    this.toastService.showToast({
+      variant: "warning",
+      message: this.i18nService.t("smExpiringSoon", shortList(names)),
     });
   }
 }

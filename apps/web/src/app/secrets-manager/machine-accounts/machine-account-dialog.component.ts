@@ -175,6 +175,11 @@ export class MachineAccountDialogComponent {
       );
       return;
     }
+    // The name first: when the second request fails, changed rights would stay unnoticed
+    if (name !== (this.savedName() ?? "")) {
+      await secretsManagerService.renameMachineAccount(account, name);
+      this.savedName.set(name);
+    }
     if (this.hasNewAccess()) {
       this.accessVersion.set(
         await secretsManagerService.setProjectAccess(
@@ -186,10 +191,6 @@ export class MachineAccountDialogComponent {
       );
       this.accessChanged.set(false);
       this.savedMayChangeVault.set(mayChangeVault);
-    }
-    if (name !== (this.savedName() ?? "")) {
-      await secretsManagerService.renameMachineAccount(account, name);
-      this.savedName.set(name);
     }
   }
 }

@@ -96,6 +96,15 @@ describe("EntityEventsComponent in-dialog navigation (no stacked dialogs)", () =
     expect(router.navigate).toHaveBeenCalledWith(["/organizations", "org-1", "members"]);
   });
 
+  it("names the machine account which made a change", () => {
+    const event = { serviceAccountId: "01234567-89ab-cdef-0123-456789abcdef" };
+
+    expect(component.resolveMember(event, null)).toEqual({
+      name: "machineAccount 01234567",
+      email: "",
+    });
+  });
+
   it("does nothing when the clicked user id does not resolve to a member", () => {
     component.onEventMessageClick(clickOnHref(MEMBER_EVENTS_HREF_PREFIX + "unknown-id"));
 

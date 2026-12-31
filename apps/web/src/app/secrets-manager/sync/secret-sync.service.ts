@@ -7,6 +7,7 @@ import { AccountService } from "@bitwarden/common/auth/abstractions/account.serv
 import { getUserId } from "@bitwarden/common/auth/services/account.service";
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
+import { SdkLoadService } from "@bitwarden/common/platform/abstractions/sdk/sdk-load.service";
 import { UserId } from "@bitwarden/common/types/guid";
 import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
 import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
@@ -14,9 +15,21 @@ import { filterOutNullish } from "@bitwarden/common/vault/utils/observable-utili
 import { LogService } from "@bitwarden/logging";
 
 import { isTooLong } from "../secrets/vault-entry";
-import { SmLinkInput, SmSecret, SmSecretLink } from "../shared/secrets-manager.models";
+import { certificateExpiry, expiryState } from "../shared/certificate-expiry";
+import {
+  SmLinkInput,
+  SmSecret,
+  SmSecretLink,
+  SmSecretListItem,
+} from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
-import { getVaultValue, hasVaultPlace, isReadable, setVaultValue } from "../shared/vault-value";
+import {
+  getVaultValue,
+  hasVaultPlace,
+  isReadable,
+  setVaultValue,
+  toFieldPosition,
+} from "../shared/vault-value";
 
 import { mayDiffer, nextStep } from "./next-step";
 
@@ -29,15 +42,22 @@ export interface SyncQuestion {
 }
 
 export interface SyncResult {
+  /** Whose secrets these are. */
+  userId: UserId;
   /** The names of the secrets which got the new value of their entry. */
   updated: string[];
   questions: SyncQuestion[];
+  /** Certificates which run out soon, the earliest first. */
+  expiring: { name: string; date: Date }[];
+  /** Whether nothing failed, so no certificate is missing. */
+  complete: boolean;
 }
 
 const linkTo = (link: SmSecretLink, entry: CipherView, keptDifferent = false): SmLinkInput => ({
   cipherId: link.cipherId,
   field: link.field,
   fieldName: link.fieldName,
+  ...toFieldPosition(entry, link),
   cipherRevisionDate: entry.revisionDate,
   keptDifferent,
 });
@@ -67,22 +87,41 @@ export class SecretSyncService {
   async sync(): Promise<SyncResult> {
     const userId = await firstValueFrom(this.accountService.activeAccount$.pipe(getUserId));
     const organizations = await firstValueFrom(this.organizationService.organizations$(userId));
-    const result: SyncResult = { updated: [], questions: [] };
+    const result: SyncResult = {
+      userId,
+      updated: [],
+      questions: [],
+      expiring: [],
+      complete: true,
+    };
+    const listed: SmSecretListItem[] = [];
     for (const { id, enabled, canAccessSecretsManager } of organizations) {
       if (enabled && canAccessSecretsManager) {
         try {
-          await this.syncOrganization(id, userId, result);
+          await this.syncOrganization(id, userId, result, listed);
         } catch (error) {
           // The other organizations don't depend on it
+          result.complete = false;
           this.logService.error("Can't sync the connected secrets of an organization", error);
         }
       }
     }
+    result.expiring = listed
+      .flatMap(({ name, expiryDate: date }) =>
+        date && expiryState(date) === "soon" ? [{ name, date }] : [],
+      )
+      .sort((a, b) => a.date.getTime() - b.date.getTime());
     return result;
   }
 
-  private async syncOrganization(organizationId: string, userId: UserId, result: SyncResult) {
+  private async syncOrganization(
+    organizationId: string,
+    userId: UserId,
+    result: SyncResult,
+    listed: SmSecretListItem[],
+  ) {
     const secrets = await this.secretsManagerService.getSecrets(organizationId);
+    listed.push(...secrets);
     const toCompare = secrets.filter(({ link }) => mayDiffer(link));
     if (toCompare.length === 0) {
       return;
@@ -90,15 +129,21 @@ export class SecretSyncService {
     const views = await firstValueFrom(
       this.cipherService.cipherViews$(userId).pipe(filterOutNullish()),
     );
-    const entries = new Map(views.filter(isReadable).map((entry) => [entry.id, entry]));
-    for (const { id, link } of toCompare) {
-      // An entry of somebody else, only they can sync it
+    // Never one of another organization, whatever the server says: its values would end up in this one
+    const usable = views.filter(
+      (entry) =>
+        isReadable(entry) && (!entry.organizationId || entry.organizationId === organizationId),
+    );
+    const entries = new Map(usable.map((entry) => [entry.id, entry]));
+    for (const item of toCompare) {
+      const { id, link } = item;
+      // For an entry of somebody else, only they can sync it
       const entry = entries.get(link?.cipherId ?? "");
       if (entry == null) {
         continue;
       }
       try {
-        await this.syncSecret(organizationId, id, entry, userId, result);
+        await this.syncSecret(organizationId, item, entry, userId, result);
       } catch (error) {
         if (!isConflict(error)) {
           this.logService.error(`Can't sync the connected secret ${id}`, error);
@@ -109,12 +154,12 @@ export class SecretSyncService {
 
   private async syncSecret(
     organizationId: string,
-    id: string,
+    item: SmSecretListItem,
     entry: CipherView,
     userId: UserId,
     result: SyncResult,
   ) {
-    const secret = await this.secretsManagerService.getSecret(organizationId, id);
+    const secret = await this.secretsManagerService.getSecret(organizationId, item.id);
     // It could have been changed since the list was loaded
     const { link, value } = secret;
     if (!mayDiffer(link) || link.cipherId !== entry.id) {
@@ -122,6 +167,17 @@ export class SecretSyncService {
     }
     const vaultValue = getVaultValue(entry, link);
     switch (nextStep(link, value, vaultValue)) {
+      case "nothing":
+        // The server can't see that a custom field is gone, and could give a machine the value of another one
+        if (
+          value != null &&
+          link.field === "custom" &&
+          link.fieldName != null &&
+          !hasVaultPlace(entry, link)
+        ) {
+          await this.save(secret, linkTo(link, entry, link.keptDifferent));
+        }
+        break;
       case "settle":
         await this.save(secret, linkTo(link, entry, value !== vaultValue));
         break;
@@ -132,6 +188,8 @@ export class SecretSyncService {
         }
         await this.save(secret, linkTo(link, entry), vaultValue);
         result.updated.push(secret.name);
+        // The list still has the date of the old value
+        item.expiryDate = certificateExpiry(vaultValue);
         break;
       case "ask":
         if (value != null && entry.edit && hasVaultPlace(entry, link)) {
@@ -148,13 +206,28 @@ export class SecretSyncService {
     const edited = stored && (await this.cipherService.decrypt(stored, userId));
     if (
       edited?.revisionDate.getTime() !== entry.revisionDate.getTime() ||
-      !setVaultValue(edited, secret.link, secret.value)
+      !(await this.putIntoEntry(edited, secret.link, secret.value))
     ) {
       throw new Error(this.i18nService.t("smEntryChangedMeanwhile"));
     }
+    // A private key can be written in another format there, then the secret gets the same text
+    const written = getVaultValue(edited, secret.link);
     await this.checkUnchanged(secret, entry);
     const saved = await this.cipherService.updateWithServer(edited, userId);
-    await this.save(secret, linkTo(secret.link, saved));
+    await this.save(secret, linkTo(secret.link, saved), written === secret.value ? null : written);
+  }
+
+  private async putIntoEntry(entry: CipherView, link: SmSecretLink, value: string) {
+    if (link.field !== "privateKey") {
+      return setVaultValue(entry, link, value);
+    }
+    await SdkLoadService.Ready;
+    try {
+      return setVaultValue(entry, link, value);
+    } catch {
+      // Not the error of the SDK, it could contain a part of the key
+      throw new Error(this.i18nService.t("smNotAPrivateKey"));
+    }
   }
 
   /**

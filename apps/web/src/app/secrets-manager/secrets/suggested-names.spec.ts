@@ -28,6 +28,26 @@ describe("suggested names", () => {
     expect(suggestNames(entryName, [password])).toEqual([name]);
   });
 
+  it("makes a name for a private key which `vwsm run` takes", () => {
+    const privateKey = { field: "privateKey" as const, fieldName: null as string | null };
+    expect(suggestNames("NAS", [privateKey])).toEqual(["NAS_PRIVATE_KEY"]);
+    expect(suggestNames("SSH", [privateKey])).toEqual(["MY_SSH_PRIVATE_KEY"]);
+  });
+
+  it.each([
+    ["Node", "options", "MY_NODE_OPTIONS"],
+    ["", "Path", "MY_PATH"],
+    ["npm config", "token", "MY_NPM_CONFIG_TOKEN"],
+    ["NAS", "proxy", "NAS_PROXY_VALUE"],
+    ["ssh", "proxy", "MY_SSH_PROXY_VALUE"],
+  ])("makes a name which `vwsm run` takes of %j and %j", (entryName, fieldName, name) => {
+    expect(suggestNames(entryName, [custom(fieldName)])).toEqual([name]);
+  });
+
+  it("checks a name again with the number at its end", () => {
+    expect(suggestNames("密码", [custom("gem"), custom("Gem")])).toEqual(["GEM", "MY_GEM_2"]);
+  });
+
   it("shortens very long names", () => {
     const entryName = `${"a".repeat(59)} ${"b".repeat(1000)}`;
 

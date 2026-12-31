@@ -8,11 +8,10 @@ import { PasswordRepromptService } from "@bitwarden/vault";
 
 import { SharedModule } from "../../shared";
 import { SmNamesService } from "../shared/sm-names.service";
+import { FIELD_KEYS } from "../shared/vault-value";
 import { hasControlCharacters, visibleText } from "../shared/visible-text";
 
 import { SecretSyncService, SyncQuestion } from "./secret-sync.service";
-
-const FIELD_KEYS = { password: "password", username: "username", notes: "notes" } as const;
 
 /** Shows both values of a connected secret and asks which one is right. */
 @Component({

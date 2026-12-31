@@ -29,6 +29,7 @@ import {
   KeyGenerationService,
 } from "@bitwarden/legacy-crypto";
 
+import { certificateExpiry, parseExpiryDate } from "./certificate-expiry";
 import {
   SmAccessToken,
   SmEntry,
@@ -77,6 +78,7 @@ interface SecretResponse extends Omit<EntryResponse, "name"> {
   valueFromVault: boolean;
   projects: { id: string; name: string }[];
   link: LinkResponse | null;
+  expiryDate: string | null;
 }
 
 /**
@@ -162,6 +164,7 @@ export class SecretsManagerService {
     await this.send("POST", `/organizations/${organizationId}/secrets`, {
       key: await this.encrypt(input.name, key),
       value: await this.encrypt(input.value, key),
+      ...(await this.toExpiryRequest(input.value, key)),
       note: await this.encrypt(input.note, key),
       projectIds: input.projectId ? [input.projectId] : [],
       ...(input.link && { link: await this.toLinkRequest(input.link, key) }),
@@ -177,7 +180,10 @@ export class SecretsManagerService {
     const { name, value, note, projectId, link } = changes;
     await this.send("PUT", `/secrets/${secret.id}`, {
       ...(name !== undefined && { key: await this.encrypt(name, key) }),
-      ...(value !== undefined && { value: await this.encrypt(value, key) }),
+      ...(value !== undefined && {
+        value: await this.encrypt(value, key),
+        ...(await this.toExpiryRequest(value, key)),
+      }),
       ...(note !== undefined && { note: await this.encrypt(note, key) }),
       ...(projectId !== undefined && { projectIds: projectId ? [projectId] : [] }),
       ...(link !== undefined && {
@@ -244,13 +250,20 @@ export class SecretsManagerService {
     if (secrets.some(({ id, revisionDate }) => revisions.get(id) !== revisionDate)) {
       throw new Error(this.i18nService.t("smChangedMeanwhile"));
     }
+    let someDeleted = false;
     try {
       // The server checks it again while it deletes them
       await this.inParts(
         secrets.map(({ id, revisionDate }) => ({ id, revisionDate })),
-        (part) => this.send("POST", `/secrets/${organizationId}/trash/empty`, part, false),
+        async (part) => {
+          await this.send("POST", `/secrets/${organizationId}/trash/empty`, part, false);
+          someDeleted = true;
+        },
       );
     } catch (error) {
+      if (someDeleted) {
+        throw new Error(this.i18nService.t("smNotAllDeleted"));
+      }
       if (error instanceof ErrorResponse && error.statusCode === 409) {
         throw new Error(this.i18nService.t("smChangedMeanwhile"));
       }
@@ -434,14 +447,21 @@ export class SecretsManagerService {
     };
   }
 
+  /** Goes with every value which is written. Without it, the server removes the date of the old value. */
+  private async toExpiryRequest(value: string, key: OrgKey) {
+    const date = certificateExpiry(value);
+    return date && { expiryDate: await this.encrypt(date.toISOString().replace(".000", ""), key) };
+  }
+
   private async toLinkRequest(link: SmLinkInput, key: OrgKey, saved?: SmSecretLink | null) {
-    const { cipherId, field, fieldName, cipherRevisionDate, keptDifferent } = link;
+    const { cipherId, field, fieldName, fieldPosition, cipherRevisionDate, keptDifferent } = link;
     const encryptName = async (name: string) =>
       name === saved?.fieldName ? saved.encryptedFieldName : await this.encrypt(name, key);
     return {
       cipherId,
       field,
       fieldName: fieldName == null ? null : await encryptName(fieldName),
+      ...(field === "custom" && { fieldPosition }),
       cipherRevisionDate: cipherRevisionDate.toISOString(),
       ...(keptDifferent && { keptDifferent }),
     };
@@ -546,11 +566,13 @@ export class SecretsManagerService {
           projects: [project],
           creationDate,
           link,
+          expiryDate,
         } = secrets[index];
         return {
           ...entry,
           creationDate,
           link: link && (await this.toLink(link, key)),
+          expiryDate: expiryDate ? parseExpiryDate(await this.decrypt(expiryDate, key)) : null,
           project: project
             ? { id: project.id, name: (await projectNames.get(project.id)) ?? "" }
             : null,

@@ -6,7 +6,8 @@
 >
   <div class="tw-flex tw-items-center tw-gap-4 tw-px-2 tw-pb-1 tw-pt-2">
     <i aria-hidden="true" class="bwi tw-text-xl tw-py-1.5 tw-px-2.5 {{ iconClass() }}"></i>
-    <div>
+    <!-- Names in a message can be one long word -->
+    <div class="tw-min-w-0 tw-break-words">
       <span class="tw-sr-only">{{ variant() | i18n }}</span>
       @if (title(); as title) {
         <p data-testid="toast-title" class="tw-font-medium tw-mb-0">{{ title }}</p>

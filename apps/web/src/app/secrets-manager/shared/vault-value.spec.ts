@@ -2,8 +2,15 @@ import { CipherType, FieldType } from "@bitwarden/common/vault/enums";
 import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
 import { FieldView } from "@bitwarden/common/vault/models/view/field.view";
 import { LoginView } from "@bitwarden/common/vault/models/view/login.view";
+import { SshKeyView } from "@bitwarden/common/vault/models/view/ssh-key.view";
+import { import_ssh_key } from "@bitwarden/sdk-internal";
 
-import { getVaultValue, isReadable, setVaultValue } from "./vault-value";
+import { getVaultValue, isReadable, setVaultValue, toFieldPosition } from "./vault-value";
+
+jest.mock("@bitwarden/sdk-internal", () => ({
+  ...jest.requireActual("@bitwarden/sdk-internal"),
+  import_ssh_key: jest.fn(),
+}));
 
 function field(name: string, value: string, type: FieldType = FieldType.Text) {
   return Object.assign(new FieldView(), { name, value, type });
@@ -70,6 +77,37 @@ describe("vault values", () => {
     expect(cipher.fields.map(({ value }) => value)).toEqual(["abc", "srv"]);
     expect(cipher.login.password).toBe("new");
     expect(cipher.login.username).toBe("admin");
+  });
+
+  it("reads and writes the private key of an SSH key entry, with what belongs to it", () => {
+    const sshKey = Object.assign(new SshKeyView(), { privateKey: "old key" });
+    const cipher = login({ type: CipherType.SshKey, sshKey });
+    const privateKey = { field: "privateKey" as const, fieldName: null as string | null };
+    jest.mocked(import_ssh_key).mockReturnValue({
+      privateKey: "new key",
+      publicKey: "public",
+      fingerprint: "print",
+    });
+
+    expect(getVaultValue(cipher, privateKey)).toBe("old key");
+    expect(getVaultValue(login(), privateKey)).toBeNull();
+    expect(setVaultValue(login(), privateKey, "key")).toBe(false);
+    expect(setVaultValue(cipher, privateKey, "key")).toBe(true);
+    expect(import_ssh_key).toHaveBeenCalledWith("key");
+    expect(cipher.sshKey).toMatchObject({
+      privateKey: "new key",
+      publicKey: "public",
+      keyFingerprint: "print",
+    });
+  });
+
+  it("says where a custom field is among all fields", () => {
+    const cipher = login({
+      fields: [field("on", "true", FieldType.Boolean), field("token", "abc")],
+    });
+    expect(toFieldPosition(cipher, custom("token"))).toEqual({ fieldPosition: 1 });
+    expect(toFieldPosition(cipher, custom("gone"))).toEqual({ fieldPosition: null });
+    expect(toFieldPosition(cipher, of("notes"))).toEqual({});
   });
 
   it("refuses entries which are deleted or whose passwords are hidden", () => {

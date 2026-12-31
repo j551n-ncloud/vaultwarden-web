@@ -1,9 +1,18 @@
 import { CipherType, FieldType } from "@bitwarden/common/vault/enums";
 import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
+import { import_ssh_key } from "@bitwarden/sdk-internal";
 
-import { SmLinkTarget } from "./secrets-manager.models";
+import { SmLinkField, SmLinkTarget } from "./secrets-manager.models";
 
 type ValueName = Pick<SmLinkTarget, "field" | "fieldName">;
+
+/** The texts for the values which have no name of their own. */
+export const FIELD_KEYS: Record<Exclude<SmLinkField, "custom">, string> = {
+  password: "password",
+  username: "username",
+  privateKey: "sshPrivateKey",
+  notes: "notes",
+};
 
 /** Whether the user can open the entry and see all of its values. */
 export const isReadable = (cipher: CipherView): boolean =>
@@ -20,6 +29,15 @@ function customField(cipher: CipherView, name: string | null) {
   return fields.length === 1 ? fields[0] : undefined;
 }
 
+/** What to send with a connection so that the server can find a custom field, whose name it can't read. */
+export function toFieldPosition(cipher: CipherView, { field, fieldName }: ValueName) {
+  if (field !== "custom") {
+    return {};
+  }
+  const custom = customField(cipher, fieldName);
+  return { fieldPosition: custom ? cipher.fields.indexOf(custom) : null };
+}
+
 /** `null` when the entry doesn't have this value, or it is empty. */
 export function getVaultValue(cipher: CipherView, { field, fieldName }: ValueName): string | null {
   const login = cipher.type === CipherType.Login ? cipher.login : undefined;
@@ -28,6 +46,8 @@ export function getVaultValue(cipher: CipherView, { field, fieldName }: ValueNam
       return login?.password || null;
     case "username":
       return login?.username || null;
+    case "privateKey":
+      return (cipher.type === CipherType.SshKey && cipher.sshKey.privateKey) || null;
     case "notes":
       return cipher.notes || null;
     case "custom":
@@ -41,6 +61,8 @@ export function hasVaultPlace(cipher: CipherView, { field, fieldName }: ValueNam
     case "password":
     case "username":
       return cipher.type === CipherType.Login;
+    case "privateKey":
+      return cipher.type === CipherType.SshKey;
     case "notes":
       return true;
     case "custom":
@@ -48,7 +70,12 @@ export function hasVaultPlace(cipher: CipherView, { field, fieldName }: ValueNam
   }
 }
 
-/** Changes the entry. Returns `false` when it has no place for this value. */
+/**
+ * Changes the entry. Returns `false` when it has no place for this value.
+ *
+ * A private key needs the SDK to be loaded, and throws when the value is none or has a passphrase. The entry can have
+ * it in another format afterwards.
+ */
 export function setVaultValue(
   cipher: CipherView,
   { field, fieldName }: ValueName,
@@ -62,6 +89,15 @@ export function setVaultValue(
       }
       cipher.login[field] = value;
       return true;
+    case "privateKey": {
+      if (cipher.type !== CipherType.SshKey) {
+        return false;
+      }
+      // The public key and the fingerprint have to fit to it
+      const { privateKey, publicKey, fingerprint } = import_ssh_key(value);
+      Object.assign(cipher.sshKey, { privateKey, publicKey, keyFingerprint: fingerprint });
+      return true;
+    }
     case "notes":
       cipher.notes = value;
       return true;

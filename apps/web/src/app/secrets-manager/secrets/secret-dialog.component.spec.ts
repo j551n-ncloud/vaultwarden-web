@@ -18,6 +18,19 @@ import { SecretsManagerService } from "../shared/secrets-manager.service";
 
 import { SecretDialogComponent } from "./secret-dialog.component";
 
+// A throwaway certificate made for this test
+const CERTIFICATE = `-----BEGIN CERTIFICATE-----
+MIIBiDCCAS+gAwIBAgIUIqaWWnyvQaIcfMGVb3b7dR7p0UgwCgYIKoZIzj0EAwIw
+GTEXMBUGA1UEAwwOZWMuZXhhbXBsZS5jb20wIBcNMjYwMTAxMDAwMDAwWhgPMjA1
+MDAxMDEwMDAwMDBaMBkxFzAVBgNVBAMMDmVjLmV4YW1wbGUuY29tMFkwEwYHKoZI
+zj0CAQYIKoZIzj0DAQcDQgAEm6qtG5cVTgFqiSZYgXDSaqf3CZOM3MosUeKtI2AB
+8tl03qkQaMMhck883CdHUuZx8ttcBfU+7GaKQ93yLLhU/aNTMFEwHQYDVR0OBBYE
+FMz1KGSoBpcLtDvkqtwNR5xoSjOfMB8GA1UdIwQYMBaAFMz1KGSoBpcLtDvkqtwN
+R5xoSjOfMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgFOdZH1XH
+fStgTIHDHuEJAZ7QB0ARZb1wrjJp928m138CICl/l1mycQ+3eIn3HxWEveOPXk83
+rff2IeVcHT1JYOWa
+-----END CERTIFICATE-----`;
+
 const cipher = Object.assign(new CipherView(), {
   id: "c1",
   name: "Pi-hole",
@@ -188,6 +201,15 @@ describe("secret dialog", () => {
 
     expect(dialog.connection()).toBe("smEntryUnavailable");
     expect(dialog.vaultHasNewer()).toBe(false);
+  });
+
+  it("shows the expiry date of the certificate in the field", async () => {
+    const dialog = await open({ value: "hunter2" });
+    expect(dialog.expiry()).toBeNull();
+
+    type(dialog, CERTIFICATE);
+
+    expect(dialog.expiry()).toEqual({ date: new Date("2050-01-01T00:00:00Z"), state: "later" });
   });
 
   it("creates a secret with the connection", async () => {

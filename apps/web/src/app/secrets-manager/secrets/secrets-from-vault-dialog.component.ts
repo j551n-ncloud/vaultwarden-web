@@ -136,6 +136,8 @@ export class SecretsFromVaultDialogComponent {
       });
       this.created.update((created) => new Set([...created, index]));
       this.form.controls.names.at(index).disable({ emitEvent: false });
+      // All of them belong into the same project
+      this.form.controls.projectId.disable({ emitEvent: false });
       onCreated();
     }
   }

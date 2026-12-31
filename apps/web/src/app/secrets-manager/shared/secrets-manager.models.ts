@@ -13,7 +13,7 @@ export interface SmEntry {
 export type SmProject = SmEntry;
 
 /** Which value of a vault entry. A custom field is found by its name. */
-export type SmLinkField = "password" | "username" | "notes" | "custom";
+export type SmLinkField = "password" | "username" | "privateKey" | "notes" | "custom";
 
 export interface SmLinkTarget {
   cipherId: string;
@@ -26,6 +26,8 @@ export interface SmLinkTarget {
 export interface SmLinkInput extends SmLinkTarget {
   /** Of the entry the value was read from. The server refuses it when there is a newer one. */
   cipherRevisionDate: Date;
+  /** Only for a custom field: its index among all fields of that revision, so that the server can find it. */
+  fieldPosition?: number | null;
   /** Somebody decided that the secret and the entry keep different values. */
   keptDifferent?: boolean;
 }
@@ -51,6 +53,8 @@ export interface SmSecretListItem extends SmEntry {
   creationDate: string;
   project: { id: string; name: string } | null;
   link: SmSecretLink | null;
+  /** When the first certificate in the value runs out, `null` without one or when it can't be read. */
+  expiryDate: Date | null;
 }
 
 export interface SmSecret extends SmSecretListItem {

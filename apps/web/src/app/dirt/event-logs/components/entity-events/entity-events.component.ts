@@ -360,6 +360,11 @@ export class EntityEventsComponent implements OnInit, OnDestroy {
       return this.orgUsersUserIdMap.get(userId);
     }
 
+    if (r.serviceAccountId) {
+      const shortId = r.serviceAccountId.substring(0, 8);
+      return { name: `${this.i18nService.t("machineAccount")} ${shortId}`, email: "" };
+    }
+
     return null;
   }
 }

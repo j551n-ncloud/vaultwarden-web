@@ -9,13 +9,25 @@ import { ErrorResponse } from "@bitwarden/common/models/response/error.response"
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { UserId } from "@bitwarden/common/types/guid";
 import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
+import { CipherType, FieldType } from "@bitwarden/common/vault/enums";
 import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
+import { FieldView } from "@bitwarden/common/vault/models/view/field.view";
+import { SshKeyView } from "@bitwarden/common/vault/models/view/ssh-key.view";
 import { LogService } from "@bitwarden/logging";
+import { import_ssh_key } from "@bitwarden/sdk-internal";
 
 import { SmSecret, SmSecretLink } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
 
 import { SecretSyncService, SyncQuestion } from "./secret-sync.service";
+
+jest.mock("@bitwarden/common/platform/abstractions/sdk/sdk-load.service", () => ({
+  SdkLoadService: { Ready: Promise.resolve() },
+}));
+jest.mock("@bitwarden/sdk-internal", () => ({
+  ...jest.requireActual("@bitwarden/sdk-internal"),
+  import_ssh_key: jest.fn(),
+}));
 
 const userId = "user" as UserId;
 const organizationId = "organization";
@@ -39,6 +51,7 @@ function secretWith(value: string, link: Partial<SmSecretLink> = {}): SmSecret {
     creationDate: "2026-12-31T00:00:00.000000Z",
     revisionDate: "2026-12-31T01:00:00.123456Z",
     project: null,
+    expiryDate: null,
     value,
     note: "",
     valueFromVault: true,
@@ -59,6 +72,14 @@ function secretWith(value: string, link: Partial<SmSecretLink> = {}): SmSecret {
     },
   };
 }
+
+const nothing = {
+  userId,
+  updated: [] as string[],
+  questions: [] as SyncQuestion[],
+  expiring: [] as unknown[],
+  complete: true,
+};
 
 const conflict = () => new ErrorResponse({ Message: "changed" }, 409);
 
@@ -116,7 +137,7 @@ describe("SecretSyncService", () => {
     const [secret, entry] = [secretWith("old"), entryWith("new")];
     given([secret], [entry]);
 
-    expect(await service.sync()).toEqual({ updated: ["PIHOLE_PASSWORD"], questions: [] });
+    expect(await service.sync()).toEqual({ ...nothing, updated: ["PIHOLE_PASSWORD"] });
 
     expect(secretsManagerService.getSecrets.mock.calls).toEqual([[organizationId]]);
     expect(secretsManagerService.updateSecret.mock.calls).toEqual([
@@ -127,7 +148,7 @@ describe("SecretSyncService", () => {
 
   it("reads no value and no entry when everything is in sync", async () => {
     given([secretWith("same", { state: "synced", entryTouched: false })], [entryWith("same")]);
-    expect(await service.sync()).toEqual({ updated: [], questions: [] });
+    expect(await service.sync()).toEqual(nothing);
     expect(secretsManagerService.getSecret).not.toHaveBeenCalled();
     expect(cipherService.cipherViews$).not.toHaveBeenCalled();
   });
@@ -151,9 +172,10 @@ describe("SecretSyncService", () => {
     ["is in the trash", [entryWith("new", { deletedDate: new Date() })]],
     ["hides its password", [entryWith("new", { viewPassword: false })]],
     ["can't be decrypted", [entryWith("new", { decryptionFailure: true })]],
+    ["is of another organization", [entryWith("new", { organizationId: "other" })]],
   ])("leaves the secret alone when the entry %s", async (_, entries) => {
     given([secretWith("old")], entries);
-    expect(await service.sync()).toEqual({ updated: [], questions: [] });
+    expect(await service.sync()).toEqual(nothing);
     expect(secretsManagerService.getSecret).not.toHaveBeenCalled();
     expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
   });
@@ -162,7 +184,7 @@ describe("SecretSyncService", () => {
     const secret = secretWith("mine", { state: "synced", keptDifferent: true });
     const entry = entryWith("vault");
     given([secret], [entry]);
-    expect(await service.sync()).toEqual({ updated: [], questions: [] });
+    expect(await service.sync()).toEqual(nothing);
     expect(secretsManagerService.updateSecret.mock.calls).toEqual([
       [secret, { link: linkRequest(entry, true) }],
     ]);
@@ -170,7 +192,7 @@ describe("SecretSyncService", () => {
 
   it("doesn't try to save what is too long for a secret", async () => {
     given([secretWith("old")], [entryWith("x".repeat(26_192))]);
-    expect(await service.sync()).toEqual({ updated: [], questions: [] });
+    expect(await service.sync()).toEqual(nothing);
     expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
     expect(logService.error).not.toHaveBeenCalled();
   });
@@ -184,6 +206,136 @@ describe("SecretSyncService", () => {
     expect((await service.sync()).updated).toEqual(["c"]);
     expect(logService.error).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(logService.error.mock.calls)).not.toContain("new value");
+  });
+
+  it("connects a custom field again with the position it has now", async () => {
+    const link = { field: "custom" as const, fieldName: "token" };
+    const secret = secretWith("same", link);
+    const fields = [{ name: "new one" }, { name: "token", value: "same", type: FieldType.Hidden }];
+    const entry = entryWith("x", {
+      fields: fields.map((field) => Object.assign(new FieldView(), field)),
+    });
+    given([secret], [entry]);
+
+    await service.sync();
+
+    expect(secretsManagerService.updateSecret.mock.calls).toEqual([
+      [secret, { link: { ...linkRequest(entry), ...link, fieldPosition: 1 } }],
+    ]);
+  });
+
+  it("tells the server that a custom field is gone, without asking", async () => {
+    const link = { field: "custom" as const, fieldName: "token", keptDifferent: true };
+    const secret = secretWith("value", link);
+    const entry = entryWith("x", { organizationId });
+    given([secret], [entry]);
+
+    expect(await service.sync()).toEqual(nothing);
+
+    expect(secretsManagerService.updateSecret.mock.calls).toEqual([
+      [secret, { link: { ...linkRequest(entry, true), ...link, fieldPosition: null } }],
+    ]);
+  });
+
+  it.each([
+    ["the secret is damaged", null, { field: "custom" as const, fieldName: "token" }],
+    ["the name of the field is damaged", "value", { field: "custom" as const, fieldName: null }],
+    ["another value is gone", "value", { field: "notes" as const }],
+  ])("reports no missing field when %s", async (_, value, link) => {
+    given([{ ...secretWith("value", link), value }], [entryWith("x")]);
+    await service.sync();
+    expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
+  });
+
+  it("names the certificates which run out soon, also of secrets without a connection", async () => {
+    jest.useFakeTimers({ now: new Date("2027-01-01T00:00:00Z"), doNotFake: ["nextTick"] });
+    const withDate = (name: string, date: string | null) => ({
+      ...secretWith("value"),
+      name,
+      link: null as SmSecretLink | null,
+      expiryDate: date == null ? null : new Date(date),
+    });
+    given(
+      [
+        withDate("SECOND", "2027-01-10T00:00:00Z"),
+        withDate("GONE", "2026-12-01T00:00:00Z"),
+        withDate("LATER", "2027-03-01T00:00:00Z"),
+        withDate("NONE", null),
+        withDate("FIRST", "2027-01-02T00:00:00Z"),
+      ],
+      [],
+    );
+
+    const { expiring } = await service.sync();
+
+    expect(expiring.map(({ name }) => name)).toEqual(["FIRST", "SECOND"]);
+    expect(secretsManagerService.getSecret).not.toHaveBeenCalled();
+    jest.useRealTimers();
+  });
+
+  it("doesn't name the date of a value which it has just replaced", async () => {
+    const secret = { ...secretWith("old"), expiryDate: new Date(Date.now() + 1000) };
+    given([secret], [entryWith("renewed")]);
+    expect((await service.sync()).expiring).toEqual([]);
+  });
+
+  it("says when not everything could be looked at", async () => {
+    secretsManagerService.getSecrets.mockRejectedValue(new Error("offline"));
+    expect(await service.sync()).toEqual({ ...nothing, complete: false });
+  });
+
+  it("says which formats of a private key work", () => {
+    const { smNotAPrivateKey } = jest.requireActual("../../../locales/en/messages.json");
+    expect(smNotAPrivateKey.message).toContain("OpenSSH or PKCS#8 format without a passphrase");
+  });
+
+  describe("an SSH key", () => {
+    const secret = secretWith("key", { field: "privateKey", state: "secretChanged" });
+    const sshEntry = () =>
+      entryWith("", {
+        type: CipherType.SshKey,
+        sshKey: Object.assign(new SshKeyView(), { privateKey: "old key" }),
+      });
+    let question: SyncQuestion;
+
+    beforeEach(() => {
+      question = { userId, secret, entry: sshEntry(), vaultValue: "old key" } as SyncQuestion;
+      secretsManagerService.getSecret.mockResolvedValue(secret);
+      apiService.getCipher.mockResolvedValue({
+        revisionDate: question.entry.revisionDate.toISOString(),
+      } as any);
+      cipherService.get.mockResolvedValue({} as any);
+      cipherService.decrypt.mockImplementation(async () => sshEntry());
+      cipherService.updateWithServer.mockImplementation(async (view) => view);
+    });
+
+    it("gives the secret the text which the entry has afterwards", async () => {
+      jest.mocked(import_ssh_key).mockReturnValue({
+        privateKey: "key\n",
+        publicKey: "public",
+        fingerprint: "print",
+      });
+
+      await service.useSecretValue(question);
+
+      const [saved] = cipherService.updateWithServer.mock.calls[0];
+      expect(saved.sshKey).toMatchObject({ privateKey: "key\n", publicKey: "public" });
+      expect(secretsManagerService.updateSecret.mock.calls[0][1]).toMatchObject({
+        value: "key\n",
+        link: { field: "privateKey" },
+      });
+    });
+
+    it("changes nothing for a value which is no key, and doesn't repeat it", async () => {
+      jest.mocked(import_ssh_key).mockImplementation((value) => {
+        throw new Error(`Can't parse ${value}`);
+      });
+
+      await expect(service.useSecretValue(question)).rejects.toThrow(/^smNotAPrivateKey$/);
+
+      expect(cipherService.updateWithServer).not.toHaveBeenCalled();
+      expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
+    });
   });
 
   describe("an answer", () => {
