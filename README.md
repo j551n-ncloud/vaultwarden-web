@@ -1,34 +1,49 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/bitwarden/brand/main/screenshots/apps-combo-logo.png" alt="Bitwarden" />
-</p>
-<p align="center">
-  <a href="https://github.com/bitwarden/clients/actions/workflows/build-browser.yml?query=branch:main" target="_blank"><img src="https://github.com/bitwarden/clients/actions/workflows/build-browser.yml/badge.svg?branch=main" alt="GitHub Workflow browser build on main" /></a>
-  <a href="https://github.com/bitwarden/clients/actions/workflows/build-cli.yml?query=branch:main" target="_blank"><img src="https://github.com/bitwarden/clients/actions/workflows/build-cli.yml/badge.svg?branch=main" alt="GitHub Workflow CLI build on main" /></a>
-  <a href="https://github.com/bitwarden/clients/actions/workflows/build-desktop.yml?query=branch:main" target="_blank"><img src="https://github.com/bitwarden/clients/actions/workflows/build-desktop.yml/badge.svg?branch=main" alt="GitHub Workflow desktop build on main" /></a>
-  <a href="https://github.com/bitwarden/clients/actions/workflows/build-web.yml?query=branch:main" target="_blank"><img src="https://github.com/bitwarden/clients/actions/workflows/build-web.yml/badge.svg?branch=main" alt="GitHub Workflow web build on main" /></a>
-</p>
+# Web vault for Vaultwarden with a Secrets Manager
 
----
+This repository is an unofficial fork of [vw_web_builds](https://github.com/vaultwarden/vw_web_builds).
+vw_web_builds is the web vault of Vaultwarden. It is a changed version of the Bitwarden web client.
+This fork adds the pages of the Secrets Manager for the server in [vaultwarden-sm](https://github.com/j551n-ncloud/vaultwarden-sm).
 
-# Bitwarden Client Applications
+WARNING: This is a hobby project and a proof of concept.
+No independent expert has examined the security of the code.
+Do not use it for real passwords or real secrets.
 
-This repository houses all Bitwarden client applications except the mobile applications ([iOS](https://github.com/bitwarden/ios) | [android](https://github.com/bitwarden/android)).
+This project is not associated with Vaultwarden, Bitwarden or Bitwarden, Inc.
 
-Please refer to the [Clients section](https://contributing.bitwarden.com/getting-started/clients/) of the [Contributing Documentation](https://contributing.bitwarden.com/) for build instructions, recommended tooling, code style tips, and lots of other great information to get you started.
+## What the fork adds
 
-## Related projects:
+| Part                                                                       | Location                                                |
+| -------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Pages for projects, secrets, machine accounts, the trash and the event log | `apps/web/src/app/secrets-manager`                      |
+| Sync between connected secrets and vault entries                           | `apps/web/src/app/secrets-manager/sync`                 |
+| Texts in English and German                                                | `apps/web/src/locales/en` and `apps/web/src/locales/de` |
 
-- [bitwarden/server](https://github.com/bitwarden/server): The core infrastructure backend (API, database, Docker, etc).
-- [bitwarden/ios](https://github.com/bitwarden/ios): Bitwarden iOS Password Manager & Authenticator apps.
-- [bitwarden/android](https://github.com/bitwarden/android): Bitwarden Android Password Manager & Authenticator apps.
-- [bitwarden/directory-connector](https://github.com/bitwarden/directory-connector): A tool for syncing a directory (AD, LDAP, Azure, G Suite, Okta) to an organization.
+The branch `secrets-manager` contains the changes. Its base is the version v2026.11.5 of vw_web_builds.
 
-# We're Hiring!
+## Build and test
 
-Interested in contributing in a big way? Consider joining our team! We're hiring for many positions. Please take a look at our [Careers page](https://bitwarden.com/careers/) to see what opportunities are [currently open](https://bitwarden.com/careers/#open-positions) as well as what it's like to work at Bitwarden.
+Use the guide in the server repository:
+[tools/release/README.md](https://github.com/j551n-ncloud/vaultwarden-sm/blob/secrets-manager/tools/release/README.md).
+That guide builds one Docker image with the server and this web vault.
 
-# Contribute
+To build only the web vault, do these steps:
 
-Code contributions are welcome! Please commit any pull requests against the `main` branch. Learn more about how to contribute by reading the [Contributing Guidelines](https://contributing.bitwarden.com/contributing/). Check out the [Contributing Documentation](https://contributing.bitwarden.com/) for how to get started with your first contribution.
+1. Install Node.js. The file `.nvmrc` tells you the version.
+2. Run `npm ci` in the root folder.
+3. Run `npm run dist:oss:selfhost` in the folder `apps/web`.
 
-Security audits and feedback are welcome. Please open an issue or email us privately if the report is sensitive in nature. You can read our security policy in the [`SECURITY.md`](SECURITY.md) file.
+The result is in the folder `apps/web/build`.
+
+To run the unit tests of the Secrets Manager pages, run this command in the root folder:
+
+```sh
+npx jest -c apps/web/jest.config.js app/secrets-manager
+```
+
+## License
+
+The license of the code is the GPL-3.0. See [LICENSE.txt](LICENSE.txt).
+The folder `bitwarden_license` contains code of Bitwarden with a different, commercial license.
+This fork does not change, use or build that folder.
+
+Bitwarden is a trademark of Bitwarden, Inc.
