@@ -112,12 +112,14 @@ export class SecretsManagerService {
     return await this.toEntries(organizationId, data);
   }
 
-  async createProject(organizationId: string, name: string): Promise<void> {
+  /** Returns the id of the new project. */
+  async createProject(organizationId: string, name: string): Promise<string> {
     const key = await this.organizationKey(organizationId);
-    await this.send("POST", `/organizations/${organizationId}/projects`, {
+    const { id } = await this.send("POST", `/organizations/${organizationId}/projects`, {
       name: await this.encrypt(name, key),
     });
     this.projectsChanged$.next();
+    return id;
   }
 
   async renameProject(project: SmProject, name: string): Promise<void> {

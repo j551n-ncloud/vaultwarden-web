@@ -22385,5 +22385,35 @@
   },
   "smNotAPrivateKey": {
     "message": "Only a private key in the OpenSSH or PKCS#8 format without a passphrase works, so nothing was changed."
+  },
+  "smNestedAccessHint": {
+    "message": "Projects inside a selected project are added too."
+  },
+  "smNewProjectAccess": {
+    "message": "Machine accounts which get access: $NAMES$",
+    "placeholders": {
+      "names": {
+        "content": "$1",
+        "example": "ci, deploy"
+      }
+    }
+  },
+  "smInheritAccessTitle": {
+    "message": "Give access too?"
+  },
+  "smInheritAccessDesc": {
+    "message": "The project is renamed. These machine accounts have access to the project it is inside now. Give them the same permission for this project?"
+  },
+  "smGiveAccess": {
+    "message": "Give access"
+  },
+  "smAccessNotGiven": {
+    "message": "The project is saved, but these machine accounts did not get access: $NAMES$",
+    "placeholders": {
+      "names": {
+        "content": "$1",
+        "example": "ci, deploy"
+      }
+    }
   }
 }

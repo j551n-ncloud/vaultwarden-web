@@ -12,6 +12,11 @@
       <input bitInput appAutofocus type="text" formControlName="name" autocomplete="off" />
       <bit-hint>{{ "smNestedProjectHint" | i18n }}</bit-hint>
     </bit-form-field>
+    @if (inheritingNames()) {
+      <p class="tw-mb-0 tw-mt-3 tw-break-all" aria-live="polite">
+        {{ "smNewProjectAccess" | i18n: inheritingNames() }}
+      </p>
+    }
   </div>
   <ng-container bitDialogFooter>
     <button type="submit" bitButton bitFormButton buttonType="primary">

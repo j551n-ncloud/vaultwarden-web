@@ -17,6 +17,7 @@ import { SelectItemView } from "@bitwarden/components/src/multi-select/models/se
 import { SharedModule } from "../../shared";
 import { guardDialog } from "../shared/dialog-guard";
 import { notBlank } from "../shared/not-blank";
+import { isInside } from "../shared/project-nesting";
 import { SmMachineAccount, SmProject, SmProjectAccess } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
 
@@ -119,10 +120,22 @@ export class MachineAccountDialogComponent {
 
   protected addProjects(items: SelectItemView[]) {
     const { newWrite } = this.form.getRawValue();
-    this.changeAccess((access) => [
-      ...access,
-      ...items.map(({ id }) => ({ projectId: id, write: newWrite })),
-    ]);
+    const picked = new Set(items.map(({ id }) => id));
+    const parents = this.projects().filter(({ id }) => picked.has(id));
+    // The server can't know the nesting, so the projects inside get rows of their own
+    const inside = this.projects().filter(({ originalName }) =>
+      parents.some((parent) => isInside(originalName, parent.originalName)),
+    );
+    this.changeAccess((access) => {
+      const used = new Set(access.map(({ projectId }) => projectId));
+      const added = new Set([...picked, ...inside.map(({ id }) => id)]);
+      return [
+        ...access,
+        ...[...added]
+          .filter((id) => !used.has(id))
+          .map((id) => ({ projectId: id, write: newWrite })),
+      ];
+    });
   }
 
   protected setWrite(projectId: string, write: boolean) {

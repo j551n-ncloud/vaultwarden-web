@@ -1,0 +1,55 @@
+import { findParent, isInside } from "./project-nesting";
+
+describe("isInside", () => {
+  it.each([
+    ["Apps/a", "Apps"],
+    ["Apps/a/b", "Apps"],
+    ["Apps/a/b", "Apps/a"],
+    ["/Apps/a/", "Apps"],
+    ["Apps/a", "//Apps//"],
+    ["Apps//a", "Apps"],
+  ])("%s is inside %s", (name, parent) => {
+    expect(isInside(name, parent)).toBe(true);
+  });
+
+  it.each([
+    ["Apps", "Apps"],
+    ["Apps/", "Apps"],
+    ["Apps2", "Apps"],
+    ["Apps2/a", "Apps"],
+    ["Apps/a", "apps"],
+    ["Apps", "Apps/a"],
+    ["x/Apps/a", "Apps"],
+    ["Apps / a", "Apps"],
+    ["", "Apps"],
+    ["Apps/a", ""],
+    ["/a", ""],
+    ["Apps/a", "/"],
+    [null, "Apps"],
+    ["Apps/a", null],
+  ])("%j is not inside %j", (name, parent) => {
+    expect(isInside(name, parent)).toBe(false);
+  });
+});
+
+describe("findParent", () => {
+  const projects = ["Apps/a", null, "Apps", "Apps2", "Apps/a/b/c"].map((originalName) => ({
+    originalName,
+  }));
+
+  it("takes the longest name", () => {
+    expect(findParent("Apps/a/b", projects)?.originalName).toBe("Apps/a");
+    expect(findParent("Apps/x/y", projects)?.originalName).toBe("Apps");
+  });
+
+  it("does not count the slashes at the ends", () => {
+    const slashes = [{ originalName: "//Apps//" }, { originalName: "Apps/a" }];
+    expect(findParent("Apps/a/b", slashes)?.originalName).toBe("Apps/a");
+  });
+
+  it("finds none", () => {
+    expect(findParent("Apps", projects)).toBeUndefined();
+    expect(findParent("other/a", projects)).toBeUndefined();
+    expect(findParent(null, projects)).toBeUndefined();
+  });
+});
