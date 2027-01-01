@@ -32,12 +32,10 @@ describe("SmNamesService", () => {
   });
 
   it("shows members with their email, since they choose their name themselves", async () => {
-    organizationUserApiService.getAllMiniUserDetails.mockResolvedValue({
-      data: [
-        { id: "m1", userId: "u1", name: "Ann\u2800", email: "eve@example.com" },
-        { id: "m2", userId: "u2", name: "", email: "ben@example.com" },
-      ],
-    } as never);
+    secretsManagerService.getMembers.mockResolvedValue([
+      { id: "m1", userId: "u1", name: "Ann\u2800", email: "eve@example.com" },
+      { id: "m2", userId: "u2", name: "", email: "ben@example.com" },
+    ]);
 
     const { byMemberId, byUserId } = await service.members("o1");
 
