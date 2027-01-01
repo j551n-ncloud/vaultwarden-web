@@ -235,7 +235,7 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
       return;
     }
     await this.change(async () => {
-      await this.secretsManagerService.deleteSecrets(ids);
+      await this.secretsManagerService.deleteSecrets(secrets[0].organizationId, ids);
       this.showSuccess(one ? "softDeleteSuccessToast" : "softDeletesSuccessToast");
     });
   }

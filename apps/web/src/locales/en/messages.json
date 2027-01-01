@@ -22161,6 +22161,9 @@
   "smDamagedSecretDesc": {
     "message": "A part of this secret can't be decrypted. That part stays as it is unless you fill it in again."
   },
+  "smNotAllRestored": {
+    "message": "Not everything could be restored. The list shows what is left."
+  },
   "smNotAllDeleted": {
     "message": "Not everything could be deleted. The list shows what is left."
   },

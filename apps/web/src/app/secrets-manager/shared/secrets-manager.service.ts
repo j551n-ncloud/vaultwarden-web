@@ -32,12 +32,15 @@ import {
   KeyGenerationService,
 } from "@bitwarden/legacy-crypto";
 
+import { RequestSMAccessRequest } from "../models/requests/request-sm-access.request";
+
 import { certificateExpiry, parseExpiryDate } from "./certificate-expiry";
 import {
   SmAccessToken,
   SmEntry,
   SmLinkInput,
   SmMachineAccount,
+  SmMember,
   SmPeopleAccessList,
   SmPersonAccess,
   SmPersonRemoval,
@@ -61,10 +64,6 @@ export class SmLockedError extends Error {}
 
 /** A request which was not sent, since the Secrets Manager of its organization is off or being switched off. */
 export class SmSwitchedOffError extends Error {}
-
-/** The organization of the paths which name it, but not of the switch itself. */
-const ORGANIZATION_PATH =
-  /^\/(?:organizations\/([^/]+)\/(?!secrets-manager$)|secrets\/([^/]+)\/trash)/;
 
 /** The server refuses more at once. */
 const MAX_IDS = 500;
@@ -122,9 +121,13 @@ export class SecretsManagerService {
 
   private readonly projectsChanged$ = new Subject<void>();
   private lookingForSwitch: Promise<void> | null = null;
-  /** Switched off here, before the organization shows it. */
-  private readonly switchingOff = new Set<string>();
-  private readonly pending = new Set<Promise<unknown>>();
+  /**
+   * Switched off here, before the organization shows it. With the time of the last sync when the switch gave up waiting
+   * for that: a later one says what the server has by then. `Infinity` while the switch is on its way.
+   */
+  private readonly switchingOff = new Map<string, number>();
+  /** The requests which are on their way, with their organization. */
+  private readonly pending = new Map<Promise<unknown>, string>();
 
   /** The projects in the navigation, when somebody else changed the access to them. */
   reloadProjects() {
@@ -139,31 +142,40 @@ export class SecretsManagerService {
    */
   async setEnabled(organizationId: string, enabled: boolean): Promise<void> {
     const path = `/organizations/${organizationId}/secrets-manager`;
+    // The switch itself is sent also while the organization is off, so it names none
     if (enabled) {
       this.switchingOff.delete(organizationId);
-      await this.send("PUT", path, { enabled });
+      await this.send(undefined, "PUT", path, { enabled });
     } else {
       // Nothing new is sent from here on, and what is on its way is answered before the switch
-      this.switchingOff.add(organizationId);
+      this.switchingOff.set(organizationId, Infinity);
       try {
-        await Promise.allSettled([...this.pending]);
-        await this.send("PUT", path, { enabled });
+        const own = [...this.pending].filter(([, other]) => other === organizationId);
+        await Promise.allSettled(own.map(([request]) => request));
+        await this.send(undefined, "PUT", path, { enabled });
       } catch (error) {
         this.switchingOff.delete(organizationId);
         throw error;
       }
     }
-    // A sync which was already on its way brings the old state
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await this.syncService.fullSync(true);
-      const organization = (await this.organizations()).find(({ id }) => id === organizationId);
-      if (organization?.useSecretsManager === enabled) {
-        // From here on the organization itself says so
-        this.switchingOff.delete(organizationId);
-        return;
+    try {
+      // A sync which was already on its way brings the old state
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await this.syncService.fullSync(true);
+        const organization = (await this.organizations()).find(({ id }) => id === organizationId);
+        if (organization?.useSecretsManager === enabled) {
+          // From here on the organization itself says so
+          this.switchingOff.delete(organizationId);
+          return;
+        }
+      }
+      throw new Error(this.i18nService.t("smSwitchNotShown"));
+    } finally {
+      // Somebody else can switch it on again, so the next sync decides
+      if (this.switchingOff.has(organizationId)) {
+        this.switchingOff.set(organizationId, await this.lastSync());
       }
     }
-    throw new Error(this.i18nService.t("smSwitchNotShown"));
   }
 
   // Projects
@@ -178,7 +190,11 @@ export class SecretsManagerService {
   }
 
   async getProjects(organizationId: string): Promise<SmProject[]> {
-    const { data } = await this.send("GET", `/organizations/${organizationId}/projects`);
+    const { data } = await this.send(
+      organizationId,
+      "GET",
+      `/organizations/${organizationId}/projects`,
+    );
     const entries = await this.toEntries(organizationId, data);
     return entries.map((entry, index) => ({ ...entry, write: data[index].write === true }));
   }
@@ -191,6 +207,7 @@ export class SecretsManagerService {
   ): Promise<string> {
     const key = await this.organizationKey(organizationId);
     const { id } = await this.send(
+      organizationId,
       "POST",
       `/organizations/${organizationId}/projects`,
       { name: await this.encrypt(name, key) },
@@ -204,13 +221,14 @@ export class SecretsManagerService {
   async renameProject(project: SmProject, name: string, stillWanted?: StillWanted): Promise<void> {
     const key = await this.organizationKey(project.organizationId);
     const body = { name: await this.encrypt(name, key) };
-    await this.send("PUT", `/projects/${project.id}`, body, true, stillWanted);
+    const path = `/projects/${project.id}`;
+    await this.send(project.organizationId, "PUT", path, body, true, stillWanted);
     this.projectsChanged$.next();
   }
 
-  async deleteProjects(ids: string[]): Promise<void> {
+  async deleteProjects(organizationId: string, ids: string[]): Promise<void> {
     try {
-      await this.deleteMany("/projects/delete", ids);
+      await this.deleteMany(organizationId, "/projects/delete", ids);
     } finally {
       this.projectsChanged$.next();
     }
@@ -218,8 +236,9 @@ export class SecretsManagerService {
 
   // Access of members and groups. Only for Owners and Admins
 
-  async getPeopleAccess(projectId: string): Promise<SmPeopleAccessList> {
-    const response = await this.send("GET", `/projects/${projectId}/granted-policies`);
+  async getPeopleAccess(organizationId: string, projectId: string): Promise<SmPeopleAccessList> {
+    const path = `/projects/${projectId}/granted-policies`;
+    const response = await this.send(organizationId, "GET", path);
     return {
       version: response.accessVersion,
       access: [
@@ -244,6 +263,7 @@ export class SecretsManagerService {
    * it was loaded. Returns the new version.
    */
   async setPeopleAccess(
+    organizationId: string,
     projectId: string,
     access: SmPersonAccess[],
     lastKnownAccessVersion?: string,
@@ -265,6 +285,7 @@ export class SecretsManagerService {
           ...(expectedName !== undefined && { expectedName }),
         }));
     const { accessVersion } = await this.send(
+      organizationId,
       "PUT",
       `/projects/${projectId}/granted-policies`,
       {
@@ -284,26 +305,16 @@ export class SecretsManagerService {
 
   async getSecrets(organizationId: string, projectId?: string): Promise<SmSecretListItem[]> {
     const { secrets } = await this.send(
+      organizationId,
       "GET",
       projectId ? `/projects/${projectId}/secrets` : `/organizations/${organizationId}/secrets`,
-      null,
-      true,
-      undefined,
-      organizationId,
     );
     return await this.toSecrets(organizationId, secrets);
   }
 
   /** This is logged as access to the secret. */
   async getSecret(organizationId: string, id: string): Promise<SmSecret> {
-    const response: SecretResponse = await this.send(
-      "GET",
-      `/secrets/${id}`,
-      null,
-      true,
-      undefined,
-      organizationId,
-    );
+    const response: SecretResponse = await this.send(organizationId, "GET", `/secrets/${id}`);
     if (response.id !== id) {
       throw new Error(this.i18nService.t("unexpectedError"));
     }
@@ -330,7 +341,8 @@ export class SecretsManagerService {
       projectIds: input.projectId ? [input.projectId] : [],
       ...(input.link && { link: await this.toLinkRequest(input.link, key) }),
     };
-    await this.send("POST", `/organizations/${organizationId}/secrets`, body, true, stillWanted);
+    const path = `/organizations/${organizationId}/secrets`;
+    await this.send(organizationId, "POST", path, body, true, stillWanted);
   }
 
   /**
@@ -357,18 +369,20 @@ export class SecretsManagerService {
       }),
       lastKnownRevisionDate: secret.revisionDate,
     };
-    await this.send("PUT", `/secrets/${secret.id}`, body, true, stillWanted, secret.organizationId);
+    const path = `/secrets/${secret.id}`;
+    await this.send(secret.organizationId, "PUT", path, body, true, stillWanted);
   }
 
   /** Into the trash. */
-  async deleteSecrets(ids: string[]): Promise<void> {
-    await this.deleteMany("/secrets/delete", ids);
+  async deleteSecrets(organizationId: string, ids: string[]): Promise<void> {
+    await this.deleteMany(organizationId, "/secrets/delete", ids);
   }
 
   /** The values the secret had before, newest first. */
   async getSecretVersions(secret: SmSecretListItem): Promise<SmSecretVersion[]> {
     const key = await this.organizationKey(secret.organizationId);
-    const { data } = await this.send("GET", `/secrets/${secret.id}/versions`);
+    const path = `/secrets/${secret.id}/versions`;
+    const { data } = await this.send(secret.organizationId, "GET", path);
     return await Promise.all(
       data.map(async (version: any) => ({
         id: version.id,
@@ -388,20 +402,32 @@ export class SecretsManagerService {
     stillWanted?: StillWanted,
   ): Promise<void> {
     const body = { versionId, lastKnownRevisionDate: secret.revisionDate };
-    await this.send("PUT", `/secrets/${secret.id}/versions/restore`, body, true, stillWanted);
+    const path = `/secrets/${secret.id}/versions/restore`;
+    await this.send(secret.organizationId, "PUT", path, body, true, stillWanted);
   }
 
   // Trash
 
   async getTrash(organizationId: string): Promise<SmSecretListItem[]> {
-    const { secrets } = await this.send("GET", `/secrets/${organizationId}/trash`);
+    const path = `/secrets/${organizationId}/trash`;
+    const { secrets } = await this.send(organizationId, "GET", path);
     return await this.toSecrets(organizationId, secrets);
   }
 
   async restoreSecrets(organizationId: string, ids: string[]): Promise<void> {
-    await this.inParts(ids, (part) =>
-      this.send("POST", `/secrets/${organizationId}/trash/restore`, part, false),
-    );
+    const path = `/secrets/${organizationId}/trash/restore`;
+    let someRestored = false;
+    try {
+      await this.inParts(ids, async (part) => {
+        await this.send(organizationId, "POST", path, part, false);
+        someRestored = true;
+      });
+    } catch (error) {
+      if (someRestored) {
+        throw new Error(this.i18nService.t("smNotAllRestored"));
+      }
+      throw error;
+    }
   }
 
   /**
@@ -412,7 +438,8 @@ export class SecretsManagerService {
     organizationId: string,
     secrets: SmSecretListItem[],
   ): Promise<void> {
-    const response = await this.send("GET", `/secrets/${organizationId}/trash`);
+    const path = `/secrets/${organizationId}/trash`;
+    const response = await this.send(organizationId, "GET", path);
     const revisions = new Map(
       response.secrets.map(({ id, revisionDate }: SecretResponse) => [id, revisionDate]),
     );
@@ -425,7 +452,8 @@ export class SecretsManagerService {
       await this.inParts(
         secrets.map(({ id, revisionDate }) => ({ id, revisionDate })),
         async (part) => {
-          await this.send("POST", `/secrets/${organizationId}/trash/empty`, part, false);
+          const path = `/secrets/${organizationId}/trash/empty`;
+          await this.send(organizationId, "POST", path, part, false);
           someDeleted = true;
         },
       );
@@ -443,7 +471,8 @@ export class SecretsManagerService {
   // Machine accounts
 
   async getMachineAccounts(organizationId: string): Promise<SmMachineAccount[]> {
-    const { data } = await this.send("GET", `/organizations/${organizationId}/service-accounts`);
+    const path = `/organizations/${organizationId}/service-accounts`;
+    const { data } = await this.send(organizationId, "GET", path);
     const entries = await this.toEntries(organizationId, data);
     return entries.map((entry, index) => ({
       ...entry,
@@ -465,7 +494,7 @@ export class SecretsManagerService {
       ...this.toAccessRequest(access),
     };
     const path = `/organizations/${organizationId}/service-accounts`;
-    await this.send("POST", path, body, true, stillWanted);
+    await this.send(organizationId, "POST", path, body, true, stillWanted);
   }
 
   async renameMachineAccount(
@@ -475,15 +504,17 @@ export class SecretsManagerService {
   ): Promise<void> {
     const key = await this.organizationKey(account.organizationId);
     const body = { name: await this.encrypt(name, key) };
-    await this.send("PUT", `/service-accounts/${account.id}`, body, true, stillWanted);
+    const path = `/service-accounts/${account.id}`;
+    await this.send(account.organizationId, "PUT", path, body, true, stillWanted);
   }
 
-  async deleteMachineAccounts(ids: string[]): Promise<void> {
-    await this.deleteMany("/service-accounts/delete", ids);
+  async deleteMachineAccounts(organizationId: string, ids: string[]): Promise<void> {
+    await this.deleteMany(organizationId, "/service-accounts/delete", ids);
   }
 
   async getProjectAccess(account: SmMachineAccount): Promise<SmProjectAccessList> {
-    const response = await this.send("GET", `/service-accounts/${account.id}/granted-policies`);
+    const path = `/service-accounts/${account.id}/granted-policies`;
+    const response = await this.send(account.organizationId, "GET", path);
     return {
       version: response.accessVersion,
       mayChangeVault: response.mayChangeVault,
@@ -506,6 +537,7 @@ export class SecretsManagerService {
     stillWanted?: StillWanted,
   ): Promise<string> {
     const { accessVersion } = await this.send(
+      account.organizationId,
       "PUT",
       `/service-accounts/${account.id}/granted-policies`,
       { ...this.toAccessRequest(access), mayChangeVault, lastKnownAccessVersion },
@@ -517,7 +549,8 @@ export class SecretsManagerService {
 
   async getAccessTokens(account: SmMachineAccount): Promise<SmAccessToken[]> {
     const key = await this.organizationKey(account.organizationId);
-    const { data } = await this.send("GET", `/service-accounts/${account.id}/access-tokens`);
+    const path = `/service-accounts/${account.id}/access-tokens`;
+    const { data } = await this.send(account.organizationId, "GET", path);
     return await Promise.all(
       data.map(async (token: any) => ({
         id: token.id,
@@ -549,6 +582,7 @@ export class SecretsManagerService {
     );
     const payload = JSON.stringify({ encryptionKey: key.toBase64() });
     const { id, clientSecret } = await this.send(
+      account.organizationId,
       "POST",
       `/service-accounts/${account.id}/access-tokens`,
       {
@@ -573,6 +607,7 @@ export class SecretsManagerService {
     stillWanted?: StillWanted,
   ): Promise<void> {
     await this.send(
+      account.organizationId,
       "POST",
       `/service-accounts/${account.id}/access-tokens/revoke`,
       { ids: [tokenId] },
@@ -593,11 +628,63 @@ export class SecretsManagerService {
     if (continuationToken) {
       query.set("continuationToken", continuationToken);
     }
-    const response = await this.send("GET", `/organizations/${organizationId}/sm-events?${query}`);
+    const path = `/organizations/${organizationId}/sm-events?${query}`;
+    const response = await this.send(organizationId, "GET", path);
     return new ListResponse(response, EventResponse);
   }
 
+  // What official paths answer for the pages of the Secrets Manager. Asked like everything else here, since a refusal
+  // must not log anybody out, and the rights can be taken away at any moment
+
+  async getMembers(organizationId: string, stillWanted?: StillWanted): Promise<SmMember[]> {
+    const path = `/organizations/${organizationId}/users/mini-details`;
+    const { data } = await this.send(organizationId, "GET", path, null, true, stillWanted);
+    return data.map(({ id, userId, name, email }: SmMember) => ({ id, userId, name, email }));
+  }
+
+  async getGroups(
+    organizationId: string,
+    stillWanted?: StillWanted,
+  ): Promise<{ id: string; name: string }[]> {
+    const path = `/organizations/${organizationId}/groups`;
+    const { data } = await this.send(organizationId, "GET", path, null, true, stillWanted);
+    return data.map(({ id, name }: { id: string; name: string }) => ({ id, name }));
+  }
+
+  /** Of the vault entry which a secret of this organization is connected to. */
+  async getCipherRevisionDate(organizationId: string, cipherId: string): Promise<Date> {
+    const { revisionDate } = await this.send(organizationId, "GET", `/ciphers/${cipherId}`);
+    return new Date(revisionDate);
+  }
+
+  async requestAccess(request: RequestSMAccessRequest): Promise<void> {
+    const path = "/request-access/request-sm-access";
+    await this.send(request.OrganizationId, "POST", path, request, false);
+  }
+
   // Helpers
+
+  /**
+   * Every request for the Secrets Manager goes through here. `organizationId` is the organization whose Secrets Manager
+   * it is for, and nothing is sent while that one has it off.
+   */
+  private async send(
+    organizationId: string | undefined,
+    method: "GET" | "POST" | "PUT",
+    path: string,
+    body: unknown = null,
+    hasResponse = true,
+    stillWanted?: StillWanted,
+  ): Promise<any> {
+    try {
+      return await this.request(organizationId, method, path, body, hasResponse, stillWanted);
+    } catch (error) {
+      if (error instanceof ErrorResponse && error.statusCode === 404) {
+        await this.noticeSwitchedOff();
+      }
+      throw error;
+    }
+  }
 
   /**
    * Sends with the access token of the user, but not as a request of the user: for such a request
@@ -605,13 +692,13 @@ export class SecretsManagerService {
    * that answer only says that it is not available, for example behind a proxy which refuses its
    * paths, and it must not end the session of the password manager.
    */
-  private async send(
+  private async request(
+    organizationId: string | undefined,
     method: "GET" | "POST" | "PUT",
     path: string,
     body: unknown = null,
     hasResponse = true,
     stillWanted?: StillWanted,
-    organizationId = ORGANIZATION_PATH.exec(path)?.slice(1).find(Boolean),
   ): Promise<any> {
     const userId = await firstValueFrom(this.accountService.activeAccount$.pipe(getUserId));
     // Refreshing the token is a request too
@@ -624,31 +711,31 @@ export class SecretsManagerService {
       (await this.organizations()).some(
         ({ id, useSecretsManager }) => id === organizationId && useSecretsManager === false,
       );
+    const synced = await this.lastSync();
     await this.checkUnlocked(userId);
     // Nothing is waited for between this and the request
-    if (off || (organizationId != null && this.switchingOff.has(organizationId))) {
+    const since = organizationId == null ? undefined : this.switchingOff.get(organizationId);
+    if (off || (since !== undefined && synced <= since)) {
       throw new SmSwitchedOffError(this.i18nService.t("smOffTitle"));
     }
     if (stillWanted?.() === false) {
-      throw new Error("The write is not wanted anymore");
+      throw new Error("The request is not wanted anymore");
     }
     const request = this.apiService.send(method, path, body, false, hasResponse, null, (headers) =>
       headers.set("Authorization", `Bearer ${token}`),
     );
-    // Not the switch itself, which waits for the others
-    if (!path.endsWith("/secrets-manager")) {
-      this.pending.add(request);
+    if (organizationId != null) {
+      this.pending.set(request, organizationId);
     }
     try {
       return await request;
-    } catch (error) {
-      if (error instanceof ErrorResponse && error.statusCode === 404) {
-        await this.noticeSwitchedOff();
-      }
-      throw error;
     } finally {
       this.pending.delete(request);
     }
+  }
+
+  private async lastSync(): Promise<number> {
+    return (await this.syncService.getLastSync())?.getTime() ?? 0;
   }
 
   /**
@@ -664,11 +751,9 @@ export class SecretsManagerService {
         if (on.length === 0) {
           return;
         }
-        const userId = await firstValueFrom(this.accountService.activeAccount$.pipe(getUserId));
-        await this.checkUnlocked(userId);
-        const { organizations } = await this.apiService.getProfile();
-        const off = organizations.filter(({ useSecretsManager }) => !useSecretsManager);
-        if (on.some(({ id }) => off.some((other) => other.id === id))) {
+        const { organizations } = await this.request(undefined, "GET", "/accounts/profile");
+        const off = organizations.filter((organization: any) => !organization.useSecretsManager);
+        if (on.some(({ id }) => off.some((other: { id: string }) => other.id === id))) {
           await this.syncService.fullSync(true);
         }
       } catch {
@@ -699,8 +784,10 @@ export class SecretsManagerService {
     return responses;
   }
 
-  private async deleteMany(path: string, ids: string[]): Promise<void> {
-    const responses = await this.inParts(ids, (part) => this.send("POST", path, part));
+  private async deleteMany(organizationId: string, path: string, ids: string[]): Promise<void> {
+    const responses = await this.inParts(ids, (part) =>
+      this.send(organizationId, "POST", path, part),
+    );
     if (responses.some(({ data }) => data.some(({ error }: any) => error))) {
       throw new Error(this.i18nService.t("smNotAllDeleted"));
     }

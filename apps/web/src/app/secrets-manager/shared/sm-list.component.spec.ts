@@ -39,6 +39,7 @@ describe("SmListComponent", () => {
         },
       ],
     });
+    const load = jest.spyOn(ListComponent.prototype as any, "load");
     const fixture = TestBed.createComponent(ListComponent);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -46,6 +47,41 @@ describe("SmListComponent", () => {
     params.next({ organizationId: "off" });
     await fixture.whenStable();
 
+    expect(load).toHaveBeenLastCalledWith({ organizationId: "off" });
+    // Nothing of the organization before stays
+    expect((fixture.componentInstance as any).dataSource.data).toEqual([]);
     expect(validationService.showError).not.toHaveBeenCalled();
+  });
+
+  it("unticks a row which can't be selected anymore", async () => {
+    let writable = true;
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: ActivatedRoute,
+          useValue: { params: of({ organizationId: "on" }), queryParamMap: EMPTY },
+        },
+        { provide: DialogService, useValue: mock<DialogService>() },
+        { provide: I18nService, useValue: mock<I18nService>() },
+        { provide: ToastService, useValue: mock<ToastService>() },
+        { provide: ValidationService, useValue: mock<ValidationService>() },
+        {
+          provide: SmRightsService,
+          useValue: { rights$: () => of(new SmRights(false)), changes$: () => EMPTY },
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(ListComponent);
+    const list = fixture.componentInstance as any;
+    list.selectable = () => writable;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    list.dataSource.data[0].checked = true;
+
+    writable = false;
+    list.refresh();
+    await fixture.whenStable();
+
+    expect(list.selected()).toEqual([]);
   });
 });

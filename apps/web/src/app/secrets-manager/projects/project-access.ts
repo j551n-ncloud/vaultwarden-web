@@ -16,10 +16,7 @@ const namesOf = (names: Names, type: SmPersonAccess["type"]) =>
 
 const NO_NAMES: Names = { members: new Map(), groups: new Map(), expected: new Map() };
 
-/**
- * The members and groups with access to one project, in the project dialog. Only for Owners and Admins: every read
- * starts with a path of the Secrets Manager which refuses everybody else, before the official paths are asked.
- */
+/** The members and groups with access to one project, in the project dialog. Only for Owners and Admins. */
 export class ProjectAccess {
   readonly loading = signal(true);
   readonly failed = signal(false);
@@ -154,6 +151,7 @@ export class ProjectAccess {
     const sent = this.access();
     try {
       this.version = await this.secretsManagerService.setPeopleAccess(
+        this.organizationId,
         projectId,
         this.withExpectedNames(),
         this.version,
@@ -169,15 +167,21 @@ export class ProjectAccess {
       await this.showConflict();
       return false;
     }
-    // The dialog can stay open, then the next save compares with this
+    // The dialog can stay open, then the next save compares with this, also for a project which was just created
+    this.projectId = projectId;
     this.saved = sent;
     this.removed.clear();
     this.changed.set(false);
     return true;
   }
 
+  /** Whether the list is the one of a project which exists. */
+  get attached() {
+    return this.projectId != null;
+  }
+
   /**
-   * The new project is there, but this list could not be saved to it. From now on it is the list of that project: when
+   * The new project is there, but nothing of this list is saved to it. From now on it is the list of that project: when
    * the server has none, what was chosen stays for the next save, otherwise its list is shown.
    */
   async attach(projectId: string): Promise<void> {
@@ -225,7 +229,10 @@ export class ProjectAccess {
    */
   private async readNewProject(projectId: string) {
     this.stopWhenClosed();
-    const { access, version } = await this.secretsManagerService.getPeopleAccess(projectId);
+    const { access, version } = await this.secretsManagerService.getPeopleAccess(
+      this.organizationId,
+      projectId,
+    );
     if (access.length > 0) {
       throw new Error("Somebody else gave access to the new project");
     }
@@ -257,7 +264,7 @@ export class ProjectAccess {
     const list =
       this.projectId == null
         ? null
-        : await this.secretsManagerService.getPeopleAccess(this.projectId);
+        : await this.secretsManagerService.getPeopleAccess(this.organizationId, this.projectId);
     this.stopWhenClosed();
     const names = await this.smNamesService.people(
       this.organizationId,

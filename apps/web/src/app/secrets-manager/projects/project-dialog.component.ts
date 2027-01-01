@@ -457,8 +457,11 @@ export class ProjectDialogComponent {
     if (lists) {
       this.preview.set(lists);
     }
+    // Also when there was nothing to save, so that the next save knows that the project exists
+    if (this.people()?.attached === false) {
+      await this.people()!.attach(id);
+    }
     if (peopleFailed) {
-      await this.people()?.attach(id);
       this.notice.set("smPeopleNotSaved");
     }
     this.tab.set(peopleFailed ? ProjectTab.Access : ProjectTab.Info);
@@ -700,7 +703,11 @@ export class ProjectDialogComponent {
     );
     const saved = { id: project.id, name };
     // The yes was about this name inside this parent
-    if (renamed?.originalName !== name || freshParent?.id !== parent.id) {
+    if (
+      renamed?.originalName !== name ||
+      freshParent?.id !== parent.id ||
+      freshParent.originalName !== parent.originalName
+    ) {
       const stopped = asked.map(({ account }) => ({ account, reason: "smWhyProjectChanged" }));
       return { failed: [], unchecked: [], skipped: "smAccessParentChanged", stopped, saved };
     }
@@ -710,7 +717,7 @@ export class ProjectDialogComponent {
         projectId: project.id,
         name,
         parentId: parent.id,
-        parentName: freshParent.originalName,
+        parentName: parent.originalName,
       })),
       unchecked: fresh.unchecked,
       saved,
@@ -772,7 +779,13 @@ export class ProjectDialogComponent {
     }
     const { organizationId } = this.data;
     const [{ access, mayChangeVault, version }, projects, accounts] = await Promise.all([
-      this.secretsManagerService.getProjectAccess(account),
+      this.secretsManagerService.getProjectAccess(account).catch((error: unknown) => {
+        // Deleted meanwhile
+        if (error instanceof ErrorResponse && error.statusCode === 404) {
+          throw new Difference("smWhyAccountRenamed");
+        }
+        throw error;
+      }),
       this.secretsManagerService.getProjects(organizationId),
       this.secretsManagerService.getMachineAccounts(organizationId),
     ]);
@@ -786,7 +799,9 @@ export class ProjectDialogComponent {
     }
     const others = projects.filter(({ id }) => id !== to.projectId);
     const freshParent = findParent(to.name, others);
-    if (accounts.find(({ id }) => id === account.id)?.originalName !== account.originalName) {
+    const current = accounts.find(({ id }) => id === account.id);
+    // Also when it was deleted meanwhile
+    if (current?.originalName !== account.originalName || current == null) {
       throw new Difference("smWhyAccountRenamed");
     }
     if (

@@ -554,6 +554,8 @@ export class SecretDialogComponent {
       return;
     }
     if (nothing) {
+      // The fields show what is saved, so there is nothing to ask about
+      this.form.markAsPristine();
       this.toastService.showToast({
         variant: "info",
         message: this.i18nService.t("smNothingChanged"),

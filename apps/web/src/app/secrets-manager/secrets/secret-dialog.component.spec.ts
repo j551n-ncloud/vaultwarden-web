@@ -617,10 +617,13 @@ describe("secret dialog", () => {
     it("says nothing was changed when only the chosen move was set back", async () => {
       const dialog = await openAsMember();
       dialog.form.controls.projectId.setValue("p3");
+      // As after a choice in the list, which the unsaved-changes question looks at
+      dialog.form.controls.projectId.markAsDirty();
       await sync([item()], [apps, { ...other, write: false }]);
 
       await dialog.submit();
 
+      expect(dialog.form.dirty).toBe(false);
       expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
       expect(TestBed.inject(ToastService).showToast).toHaveBeenCalledWith({
         variant: "info",

@@ -88,10 +88,13 @@ describe("secrets manager layout", () => {
     const element: HTMLElement = fixture.nativeElement;
     component = fixture.componentInstance;
     page = element;
-    return () =>
-      Array.from(element.querySelectorAll("bit-nav-item, bit-nav-group")).map((item) =>
+    // What is shown by now, after what changed since it was opened
+    return () => {
+      fixture.detectChanges();
+      return Array.from(element.querySelectorAll("bit-nav-item, bit-nav-group")).map((item) =>
         item.getAttribute("route"),
       );
+    };
   }
 
   it("has no machine accounts and no event log for a member", async () => {
@@ -186,7 +189,7 @@ describe("secrets manager layout", () => {
 
     expect(ours.close).toHaveBeenCalled();
     expect(router.navigate).not.toHaveBeenCalled();
-    expect(routes()).toBeDefined();
+    expect(routes()).toEqual([]);
   });
 
   const owner = {

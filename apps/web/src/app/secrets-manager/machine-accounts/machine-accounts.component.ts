@@ -82,7 +82,10 @@ export class MachineAccountsComponent extends SmListComponent<MachineAccountRow>
       return;
     }
     await this.change(async () => {
-      await this.secretsManagerService.deleteMachineAccounts(accounts.map(({ id }) => id));
+      await this.secretsManagerService.deleteMachineAccounts(
+        accounts[0].organizationId,
+        accounts.map(({ id }) => id),
+      );
       this.showSuccess(one ? "deleteMachineAccountToast" : "deleteMachineAccountsToast");
     });
   }

@@ -323,9 +323,7 @@ describe("SecretSyncService", () => {
     beforeEach(() => {
       question = { userId, secret, entry: sshEntry(), vaultValue: "old key" } as SyncQuestion;
       secretsManagerService.getSecret.mockResolvedValue(secret);
-      apiService.getCipher.mockResolvedValue({
-        revisionDate: question.entry.revisionDate.toISOString(),
-      } as any);
+      secretsManagerService.getCipherRevisionDate.mockResolvedValue(question.entry.revisionDate);
       cipherService.get.mockResolvedValue({} as any);
       cipherService.decrypt.mockImplementation(async () => sshEntry());
       cipherService.updateWithServer.mockImplementation(async (view) => view);
@@ -369,9 +367,7 @@ describe("SecretSyncService", () => {
       question = { userId, secret, entry: entryWith("old"), vaultValue: "old" } as SyncQuestion;
       stored = entryWith("old");
       secretsManagerService.getSecret.mockResolvedValue(secret);
-      apiService.getCipher.mockResolvedValue({
-        revisionDate: question.entry.revisionDate.toISOString(),
-      } as any);
+      secretsManagerService.getCipherRevisionDate.mockResolvedValue(question.entry.revisionDate);
       cipherService.get.mockResolvedValue({} as any);
       cipherService.decrypt.mockImplementation(async () => stored);
       cipherService.updateWithServer.mockImplementation(async (view) =>
@@ -403,7 +399,9 @@ describe("SecretSyncService", () => {
     });
 
     it("overwrites nothing when the server has something newer than this browser", async () => {
-      apiService.getCipher.mockResolvedValueOnce({ revisionDate: "2026-12-31T02:30:00.5Z" } as any);
+      secretsManagerService.getCipherRevisionDate.mockResolvedValueOnce(
+        new Date("2026-12-31T02:30:00.5Z"),
+      );
       await expect(service.useSecretValue(question)).rejects.toThrow("smEntryChangedMeanwhile");
       secretsManagerService.getSecret.mockResolvedValue({
         ...question.secret,
@@ -517,9 +515,9 @@ describe("SecretSyncService", () => {
       const [question] = (await service.sync()).questions;
       cipherService.get.mockResolvedValue({} as any);
       cipherService.decrypt.mockResolvedValue(entryWith("old"));
-      apiService.getCipher.mockImplementation(async () => {
+      secretsManagerService.getCipherRevisionDate.mockImplementation(async () => {
         lock();
-        return { revisionDate: entry.revisionDate.toISOString() } as any;
+        return entry.revisionDate;
       });
 
       await service.useSecretValue(question);

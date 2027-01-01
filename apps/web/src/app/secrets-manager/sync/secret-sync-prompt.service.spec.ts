@@ -172,9 +172,14 @@ describe("SecretSyncPromptService", () => {
 
   it("doesn't ask when the Secrets Manager was switched off while it waited", async () => {
     secretSyncService.sync.mockResolvedValueOnce({ ...nothing, questions: [question("a")] });
-    noDialogOpen$.next();
-    secretSyncService.isSwitchedOff.mockResolvedValue(true);
+    // Another dialog is open
+    const allClosed = new Subject<void>();
+    (TestBed.inject(Dialog) as any).afterAllClosed = allClosed;
+    secretSyncService.isSwitchedOff.mockResolvedValue(false);
     service.start();
+    await wait();
+    secretSyncService.isSwitchedOff.mockResolvedValue(true);
+    allClosed.next();
     await wait();
     expect(dialogService.open).not.toHaveBeenCalled();
     // The next sync skips the organization

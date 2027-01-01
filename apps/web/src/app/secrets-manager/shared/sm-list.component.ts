@@ -171,7 +171,8 @@ export abstract class SmListComponent<T extends Row> implements OnInit {
         .filter((row) => row.checked)
         .map(({ id }) => id),
     );
-    rows.forEach((row) => (row.checked = checked.has(row.id)));
+    // The right to some of them can be gone meanwhile
+    rows.forEach((row) => (row.checked = checked.has(row.id) && this.selectable(row)));
     this.dataSource.data = rows;
     this.rows.set(rows);
   }

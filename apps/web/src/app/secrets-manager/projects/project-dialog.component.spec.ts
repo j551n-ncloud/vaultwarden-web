@@ -507,6 +507,81 @@ describe("project dialog", () => {
     expect(written()).toEqual([]);
   });
 
+  it("gives nothing when the parent is renamed while the question is open", async () => {
+    projects = [project("apps", "Apps/web"), project("p", "old")];
+    dialogService.open.mockImplementation(() => {
+      projects = [project("apps", "Apps"), project("p", "Apps/web/api")];
+      return { closed: of(true) } as any;
+    });
+    const dialog = await open({ project: project("p", "old") });
+    dialog.form.controls.name.setValue("Apps/web/api");
+
+    await dialog.submit();
+
+    expect(written()).toEqual([]);
+    expect(toastService.showToast).toHaveBeenCalledWith({
+      variant: "warning",
+      message: "smAccessParentChanged",
+    });
+  });
+
+  it("names a machine account which was deleted meanwhile and stops", async () => {
+    const dialog = await open();
+    dialog.form.controls.name.setValue("Apps/web");
+    secretsManagerService.createProject.mockImplementation(async (_, name) => {
+      secretsManagerService.getProjectAccess.mockImplementation(async ({ id }) => {
+        if (id === "reader" && projects.some((item) => item.id === "new")) {
+          // Listed a moment ago, and gone by the time its access is read for the write
+          if (secretsManagerService.getProjectAccess.mock.calls.length > 3) {
+            throw new ErrorResponse(null, 404);
+          }
+        }
+        return { access: access[id], mayChangeVault: false, version: "1" };
+      });
+      return created(name);
+    });
+    secretsManagerService.getProjectAccess.mockClear();
+
+    await dialog.submit();
+
+    expect(written()).toEqual([]);
+    expect(dialog.notGiven()).toEqual([
+      { account: account("reader"), reason: "smWhyAccountRenamed" },
+      { account: account("writer"), reason: "smWhyStopped" },
+    ]);
+  });
+
+  it("knows that the new project exists when it stays open for a machine account", async () => {
+    smNamesService.people.mockResolvedValue({
+      members: new Map([["u", "Ann"]]),
+      groups: new Map(),
+      expected: new Map([["u", "ann@example.com"]]),
+    });
+    secretsManagerService.setPeopleAccess.mockResolvedValue("v2");
+    const dialog = await open();
+    dialog.form.controls.name.setValue("Apps/web");
+    dialog.people().add([{ id: "u" }], false);
+    secretsManagerService.createProject.mockImplementation(async (_, name) => {
+      secretsManagerService.getMachineAccounts.mockResolvedValue(
+        Object.keys(access).map((id) => ({ ...account(id), originalName: `${id}2` })),
+      );
+      return created(name);
+    });
+    await dialog.submit();
+    expect(dialogRef.close).not.toHaveBeenCalled();
+    secretsManagerService.getPeopleAccess.mockResolvedValue({
+      access: [{ type: "member", id: "u", write: false }],
+      version: "v2",
+    });
+
+    dialog.people().setWrite("u", true);
+    await dialog.submit();
+
+    expect(validationService.showError).not.toHaveBeenCalled();
+    expect(secretsManagerService.setPeopleAccess.mock.calls.at(-1)![3]).toBe("v2");
+    expect(secretsManagerService.setPeopleAccess).toHaveBeenCalledTimes(2);
+  });
+
   describe("nest project under", () => {
     const ids = (dialog: any) => dialog.parents().map(({ id }: SmProject) => id);
     const fields = (dialog: any) => dialog.form.getRawValue();
@@ -632,7 +707,7 @@ describe("project dialog", () => {
     const conflictOnce = () =>
       secretsManagerService.setPeopleAccess.mockRejectedValueOnce(conflict());
     const saved = () =>
-      secretsManagerService.setPeopleAccess.mock.calls.map(([id, access, version]) => [
+      secretsManagerService.setPeopleAccess.mock.calls.map(([, id, access, version]) => [
         id,
         access,
         version,
@@ -710,7 +785,7 @@ describe("project dialog", () => {
         ],
         version: "v1",
       });
-    const removed = (call = 0) => secretsManagerService.setPeopleAccess.mock.calls[call][4];
+    const removed = (call = 0) => secretsManagerService.setPeopleAccess.mock.calls[call][5];
 
     it("names those who were removed here, with the names which were shown", async () => {
       withBoth();
@@ -1006,7 +1081,7 @@ describe("project dialog", () => {
     it("tells the service not to send once the dialog is gone", async () => {
       const dialog = await add({ project: old() });
       await dialog.submit();
-      const stillWanted = secretsManagerService.setPeopleAccess.mock.calls[0][3]!;
+      const stillWanted = secretsManagerService.setPeopleAccess.mock.calls[0][4]!;
       expect(stillWanted()).toBe(true);
 
       destroy();

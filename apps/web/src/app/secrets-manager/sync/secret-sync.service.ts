@@ -1,7 +1,6 @@
 import { inject, Injectable } from "@angular/core";
 import { filter, firstValueFrom, Subject, takeUntil } from "rxjs";
 
-import { ApiService } from "@bitwarden/common/abstractions/api.service";
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
@@ -73,7 +72,6 @@ const isCutOff = (error: unknown) =>
 @Injectable({ providedIn: "root" })
 export class SecretSyncService {
   private readonly accountService = inject(AccountService);
-  private readonly apiService = inject(ApiService);
   private readonly authService = inject(AuthService);
   private readonly cipherService = inject(CipherService);
   private readonly i18nService = inject(I18nService);
@@ -293,10 +291,13 @@ export class SecretSyncService {
   private async checkUnchanged(secret: SmSecret, entry: CipherView) {
     const current = await this.secretsManagerService.getSecret(secret.organizationId, secret.id);
     // Last, since only the entry has no other protection
-    const { revisionDate } = await this.apiService.getCipher(entry.id);
+    const revisionDate = await this.secretsManagerService.getCipherRevisionDate(
+      secret.organizationId,
+      entry.id,
+    );
     if (
       current.revisionDate !== secret.revisionDate ||
-      new Date(revisionDate).getTime() !== entry.revisionDate.getTime()
+      revisionDate.getTime() !== entry.revisionDate.getTime()
     ) {
       throw new Error(this.i18nService.t("smEntryChangedMeanwhile"));
     }

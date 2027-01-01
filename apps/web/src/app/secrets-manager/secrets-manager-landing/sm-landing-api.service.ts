@@ -1,16 +1,15 @@
-import { Injectable } from "@angular/core";
-
-import { ApiService } from "@bitwarden/common/abstractions/api.service";
+import { inject, Injectable } from "@angular/core";
 
 import { RequestSMAccessRequest } from "../models/requests/request-sm-access.request";
+import { SecretsManagerService } from "../shared/secrets-manager.service";
 
 @Injectable({
   providedIn: "root",
 })
 export class SmLandingApiService {
-  constructor(private apiService: ApiService) {}
+  private readonly secretsManagerService = inject(SecretsManagerService);
 
   async requestSMAccessFromAdmins(request: RequestSMAccessRequest): Promise<void> {
-    await this.apiService.send("POST", "/request-access/request-sm-access", request, true, false);
+    await this.secretsManagerService.requestAccess(request);
   }
 }

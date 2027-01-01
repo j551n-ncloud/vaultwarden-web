@@ -135,3 +135,11 @@ export interface SmAccessToken {
   name: string;
   expireAt: string | null;
 }
+
+/** A member of the organization, as the official path for their names gives them. */
+export interface SmMember {
+  id: string;
+  userId: string;
+  name: string;
+  email: string;
+}

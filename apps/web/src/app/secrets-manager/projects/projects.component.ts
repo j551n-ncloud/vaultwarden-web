@@ -88,7 +88,10 @@ export class ProjectsComponent extends SmListComponent<ProjectRow> {
       return;
     }
     await this.change(async () => {
-      await this.secretsManagerService.deleteProjects(projects.map(({ id }) => id));
+      await this.secretsManagerService.deleteProjects(
+        projects[0].organizationId,
+        projects.map(({ id }) => id),
+      );
       this.showSuccess(one ? "deleteProjectToast" : "deleteProjectsToast");
     });
   }

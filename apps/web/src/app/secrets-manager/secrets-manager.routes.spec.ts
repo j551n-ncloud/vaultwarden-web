@@ -27,6 +27,7 @@ describe("secrets manager routes", () => {
     organization("a-on", OrganizationUserType.Owner, true),
     organization("b-off", OrganizationUserType.Owner, false),
     organization("c-off", OrganizationUserType.Admin, false),
+    organization("d-off", OrganizationUserType.User, false),
   ];
 
   beforeEach(() => {
@@ -62,7 +63,7 @@ describe("secrets manager routes", () => {
     await expect(guard("a-on")).resolves.toBe(true);
   });
 
-  it("lets nobody else into an organization which is off", async () => {
-    await expect(guard("c-off")).resolves.not.toBe(true);
+  it.each(["c-off", "d-off"])("lets nobody else into %s which is off", async (id) => {
+    await expect(guard(id)).resolves.not.toBe(true);
   });
 });

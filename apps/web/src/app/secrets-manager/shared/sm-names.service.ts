@@ -1,9 +1,5 @@
 import { inject, Injectable } from "@angular/core";
 
-import { OrganizationUserApiService } from "@bitwarden/admin-console/common";
-
-import { GroupApiService } from "../../admin-console/organizations/core/services/group/group-api.service";
-
 import { SecretsManagerService } from "./secrets-manager.service";
 import { visibleText } from "./visible-text";
 
@@ -22,24 +18,10 @@ export interface SmPeopleNames {
 /** The names for the ids in the event log and in the earlier values. */
 @Injectable({ providedIn: "root" })
 export class SmNamesService {
-  private readonly organizationUserApiService = inject(OrganizationUserApiService);
   private readonly secretsManagerService = inject(SecretsManagerService);
-  private readonly groupApiService = inject(GroupApiService);
-
-  /**
-   * The names of members and groups come from official paths, which log the user out when they refuse. So first a path
-   * of the Secrets Manager has to say that the user still is an Owner or Admin, since the profile can be behind.
-   */
-  private async ownerOrAdmin(organizationId: string): Promise<void> {
-    await this.secretsManagerService.getMachineAccounts(organizationId);
-  }
 
   async members(organizationId: string, stillWanted?: () => boolean): Promise<SmMemberNames> {
-    await this.ownerOrAdmin(organizationId);
-    if (stillWanted?.() === false) {
-      throw new Error("The names are not wanted anymore");
-    }
-    const { data } = await this.organizationUserApiService.getAllMiniUserDetails(organizationId);
+    const data = await this.secretsManagerService.getMembers(organizationId, stillWanted);
     const names = data.map(({ id, userId, name, email }) => ({
       id,
       userId,
@@ -57,13 +39,9 @@ export class SmNamesService {
     withGroups: boolean,
     stillWanted?: () => boolean,
   ): Promise<SmPeopleNames> {
-    await this.ownerOrAdmin(organizationId);
-    if (stillWanted?.() === false) {
-      throw new Error("The names are not wanted anymore");
-    }
-    const [{ data }, groups] = await Promise.all([
-      this.organizationUserApiService.getAllMiniUserDetails(organizationId),
-      withGroups ? this.groupApiService.getAll(organizationId) : [],
+    const [data, groups] = await Promise.all([
+      this.secretsManagerService.getMembers(organizationId, stillWanted),
+      withGroups ? this.secretsManagerService.getGroups(organizationId, stillWanted) : [],
     ]);
     return {
       members: new Map(

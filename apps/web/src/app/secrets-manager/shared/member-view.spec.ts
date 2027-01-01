@@ -385,6 +385,6 @@ describe("what a member sees", () => {
     answer.complete();
     await deleting;
 
-    expect(secretsManagerService.deleteSecrets.mock.calls.map(([ids]) => ids)).toEqual(sent);
+    expect(secretsManagerService.deleteSecrets.mock.calls.map(([, ids]) => ids)).toEqual(sent);
   });
 });

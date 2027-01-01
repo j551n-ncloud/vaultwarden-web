@@ -189,10 +189,12 @@ describe("SecretsManagerService", () => {
     ["does not sync when only one thing is gone", true, 0],
   ])("%s", async (_, useSecretsManager, syncs) => {
     apiService.getActiveBearerToken.mockResolvedValue("token");
-    apiService.send.mockRejectedValue(new ErrorResponse({}, 404));
-    apiService.getProfile.mockResolvedValue({
-      organizations: [{ id: "o1", useSecretsManager }],
-    } as any);
+    apiService.send.mockImplementation(async (_, path) => {
+      if (path === "/accounts/profile") {
+        return { organizations: [{ id: "o1", useSecretsManager }] };
+      }
+      throw new ErrorResponse({}, 404);
+    });
 
     await expect(service.getProjects("o1")).rejects.toBeInstanceOf(ErrorResponse);
 
@@ -284,8 +286,8 @@ describe("SecretsManagerService", () => {
       accessVersion: "1",
     });
 
-    const { access, version } = await service.getPeopleAccess("p1");
-    await service.setPeopleAccess("p1", access, version);
+    const { access, version } = await service.getPeopleAccess("o1", "p1");
+    await service.setPeopleAccess("o1", "p1", access, version);
 
     expect(
       apiService.send.mock.calls.map(([method, path, , authed]) => [method, path, authed]),
@@ -303,7 +305,7 @@ describe("SecretsManagerService", () => {
   it("sends the expected name only where there is one", async () => {
     apiService.send.mockResolvedValue({ accessVersion: "2" });
 
-    await service.setPeopleAccess("p1", [
+    await service.setPeopleAccess("o1", "p1", [
       { type: "member", id: "u", write: false, expectedName: "ann@example.com" },
       { type: "group", id: "g", write: true },
     ]);
@@ -319,11 +321,11 @@ describe("SecretsManagerService", () => {
   it("names those who are removed, and sends no empty arrays", async () => {
     apiService.send.mockResolvedValue({ accessVersion: "2" });
 
-    await service.setPeopleAccess("p1", [], "1", undefined, [
+    await service.setPeopleAccess("o1", "p1", [], "1", undefined, [
       { type: "member", id: "u", expectedName: "ann@example.com" },
       { type: "group", id: "g", expectedName: "Devs" },
     ]);
-    await service.setPeopleAccess("p1", [], "2", undefined, []);
+    await service.setPeopleAccess("o1", "p1", [], "2", undefined, []);
 
     const none = {
       userGrantedPolicyRequests: [] as unknown[],
@@ -343,7 +345,7 @@ describe("SecretsManagerService", () => {
   it.each([
     [
       "the access of members",
-      (wanted: () => boolean) => service.setPeopleAccess("p1", [], "1", wanted),
+      (wanted: () => boolean) => service.setPeopleAccess("o1", "p1", [], "1", wanted),
     ],
     ["a new project", (wanted: () => boolean) => service.createProject("o1", "NAME", wanted)],
     [
@@ -408,5 +410,120 @@ describe("SecretsManagerService", () => {
     await expect(service.getSecrets("o1")).rejects.toBeInstanceOf(SmLockedError);
 
     expect(apiService.send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the names of the members", () => service.getMembers("o1")],
+    ["the groups", () => service.getGroups("o1")],
+    ["the vault entry of a secret", () => service.getCipherRevisionDate("o1", "c1")],
+    ["a request for access", () => service.requestAccess({ OrganizationId: "o1" } as never)],
+  ])("asks for %s without a request which can log out", async (_, ask) => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    const refused = new ErrorResponse(null, 403);
+    apiService.send.mockRejectedValue(refused);
+
+    await expect(ask()).rejects.toBe(refused);
+
+    expect(apiService.send.mock.calls.map(([, , , authed]) => authed)).toEqual([false]);
+  });
+
+  it("looks for a switch without a request which can log out", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send.mockRejectedValue(new ErrorResponse(null, 404));
+
+    await expect(service.getProjects("o1")).rejects.toBeInstanceOf(ErrorResponse);
+
+    expect(apiService.send.mock.calls.map(([, path, , authed]) => [path, authed])).toEqual([
+      ["/organizations/o1/projects", false],
+      ["/accounts/profile", false],
+    ]);
+    expect(apiService.getProfile).not.toHaveBeenCalled();
+  });
+
+  it("asks the server again after a sync when a switch off was not shown", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send.mockResolvedValue({ secrets: [] });
+    let synced = new Date(1);
+    syncService.getLastSync.mockImplementation(async () => synced);
+    // Somebody else switched it on again before any sync could show it as off
+    syncService.fullSync.mockResolvedValue(true);
+
+    await expect(service.setEnabled("o1", false)).rejects.toThrow("smSwitchNotShown");
+    await expect(service.getSecrets("o1")).rejects.toBeInstanceOf(SmSwitchedOffError);
+    synced = new Date(2);
+
+    await expect(service.getSecrets("o1")).resolves.toEqual([]);
+  });
+
+  const account = { id: "m1", organizationId: "o1" } as never;
+  const project = { id: "p1", organizationId: "o1" } as never;
+
+  it.each([
+    ["a project rename", () => service.renameProject(project, "a")],
+    ["deleting projects", () => service.deleteProjects("o1", ["p1"])],
+    ["the access of members", () => service.getPeopleAccess("o1", "p1")],
+    ["changing the access of members", () => service.setPeopleAccess("o1", "p1", [])],
+    ["deleting secrets", () => service.deleteSecrets("o1", ["s1"])],
+    ["the history", () => service.getSecretVersions(secret)],
+    ["restoring a version", () => service.restoreSecretVersion(secret, "v1")],
+    ["a machine account rename", () => service.renameMachineAccount(account, "a")],
+    ["deleting machine accounts", () => service.deleteMachineAccounts("o1", ["m1"])],
+    ["the access of a machine account", () => service.getProjectAccess(account)],
+    ["changing that access", () => service.setProjectAccess(account, [], false, "1")],
+    ["the tokens", () => service.getAccessTokens(account)],
+    ["a revocation", () => service.revokeAccessToken(account, "t1")],
+    ["the names of the members", () => service.getMembers("o1")],
+    ["the groups", () => service.getGroups("o1")],
+    ["the vault entry", () => service.getCipherRevisionDate("o1", "c1")],
+    ["a request for access", () => service.requestAccess({ OrganizationId: "o1" } as never)],
+  ])("sends nothing for %s while the organization is off", async (_, ask) => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send.mockResolvedValue({ data: [], grantedProjectPolicies: [] });
+    organizations = [{ id: "o1", useSecretsManager: false }];
+
+    await expect(ask()).rejects.toBeInstanceOf(SmSwitchedOffError);
+
+    expect(apiService.send).not.toHaveBeenCalled();
+  });
+
+  const many = Array.from({ length: 501 }, (_, index) => `s${index}`);
+
+  it("sends no further part once the organization is off", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send.mockImplementation(async () => {
+      organizations = [{ id: "o1", useSecretsManager: false }];
+      return { data: [] };
+    });
+
+    await expect(service.deleteSecrets("o1", many)).rejects.toBeInstanceOf(SmSwitchedOffError);
+
+    expect(apiService.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not say nothing was restored when a part was", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new ErrorResponse(null, 404));
+
+    await expect(service.restoreSecrets("o1", many)).rejects.toThrow("smNotAllRestored");
+  });
+
+  it("does not wait for another organization to switch off", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send.mockImplementation((method) =>
+      method === "GET" ? new Promise(() => {}) : Promise.resolve({}),
+    );
+    syncService.fullSync.mockImplementation(async () => {
+      organizations = [{ id: "o2", useSecretsManager: false }];
+      return true;
+    });
+    organizations = [{ id: "o2", useSecretsManager: true }];
+    void service.getSecrets("o1");
+    await new Promise((resolve) => setTimeout(resolve));
+
+    await service.setEnabled("o2", false);
+
+    expect(apiService.send.mock.calls.map(([method]) => method)).toEqual(["GET", "PUT"]);
   });
 });
