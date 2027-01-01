@@ -11,6 +11,7 @@ import {
 } from "rxjs";
 
 import { ApiService } from "@bitwarden/common/abstractions/api.service";
+import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { getUserId } from "@bitwarden/common/auth/services/account.service";
 import { EventResponse } from "@bitwarden/common/dirt/event-logs";
@@ -18,6 +19,7 @@ import { ErrorResponse } from "@bitwarden/common/models/response/error.response"
 import { ListResponse } from "@bitwarden/common/models/response/list.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { Utils } from "@bitwarden/common/platform/misc/utils";
+import { SyncService } from "@bitwarden/common/platform/sync";
 import { OrganizationId } from "@bitwarden/common/types/guid";
 import { OrgKey } from "@bitwarden/common/types/key";
 import { KeyService } from "@bitwarden/key-management";
@@ -102,12 +104,34 @@ export class SecretsManagerService {
   private readonly i18nService = inject(I18nService);
   private readonly keyGenerationService = inject(KeyGenerationService);
   private readonly keyService = inject(KeyService);
+  private readonly organizationService = inject(OrganizationService);
+  private readonly syncService = inject(SyncService);
 
   private readonly projectsChanged$ = new Subject<void>();
+  private lookingForSwitch: Promise<void> | null = null;
 
   /** The projects in the navigation, when somebody else changed the access to them. */
   reloadProjects() {
     this.projectsChanged$.next();
+  }
+
+  // The switch of the organization. Only for Owners
+
+  /**
+   * Switches the Secrets Manager of the organization on or off, and syncs until the organization shows it. Nothing else
+   * of the Secrets Manager is asked of an organization which is off.
+   */
+  async setEnabled(organizationId: string, enabled: boolean): Promise<void> {
+    await this.send("PUT", `/organizations/${organizationId}/secrets-manager`, { enabled });
+    // A sync which was already on its way brings the old state
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await this.syncService.fullSync(true);
+      const organization = (await this.organizations()).find(({ id }) => id === organizationId);
+      if (organization?.useSecretsManager === enabled) {
+        return;
+      }
+    }
+    throw new Error(this.i18nService.t("smSwitchNotShown"));
   }
 
   // Projects
@@ -552,9 +576,48 @@ export class SecretsManagerService {
     if (stillWanted?.() === false) {
       throw new Error("The write is not wanted anymore");
     }
-    return this.apiService.send(method, path, body, false, hasResponse, null, (headers) =>
-      headers.set("Authorization", `Bearer ${token}`),
-    );
+    try {
+      return await this.apiService.send(method, path, body, false, hasResponse, null, (headers) =>
+        headers.set("Authorization", `Bearer ${token}`),
+      );
+    } catch (error) {
+      if (error instanceof ErrorResponse && error.statusCode === 404) {
+        await this.noticeSwitchedOff();
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * A 404 can mean that somebody else switched the Secrets Manager off meanwhile. It can also only mean that one thing is
+   * gone, so this looks at the profile first: a sync after every 404 would load the page again, which asks again.
+   */
+  private async noticeSwitchedOff(): Promise<void> {
+    this.lookingForSwitch ??= (async () => {
+      try {
+        const on = (await this.organizations()).filter(
+          ({ useSecretsManager }) => useSecretsManager,
+        );
+        if (on.length === 0) {
+          return;
+        }
+        const { organizations } = await this.apiService.getProfile();
+        const off = organizations.filter(({ useSecretsManager }) => !useSecretsManager);
+        if (on.some(({ id }) => off.some((other) => other.id === id))) {
+          await this.syncService.fullSync(true);
+        }
+      } catch {
+        // The error of the request is the one to show
+      } finally {
+        this.lookingForSwitch = null;
+      }
+    })();
+    await this.lookingForSwitch;
+  }
+
+  private async organizations() {
+    const userId = await firstValueFrom(this.accountService.activeAccount$.pipe(getUserId));
+    return await firstValueFrom(this.organizationService.organizations$(userId));
   }
 
   private async inParts<T>(ids: T[], action: (part: T[]) => Promise<any>): Promise<any[]> {

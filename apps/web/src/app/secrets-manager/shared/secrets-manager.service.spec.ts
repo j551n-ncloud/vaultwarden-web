@@ -3,9 +3,11 @@ import { mock, MockProxy } from "jest-mock-extended";
 import { of } from "rxjs";
 
 import { ApiService } from "@bitwarden/common/abstractions/api.service";
+import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
+import { SyncService } from "@bitwarden/common/platform/sync";
 import { KeyService } from "@bitwarden/key-management";
 // eslint-disable-next-line no-restricted-imports
 import { EncryptService, KeyGenerationService } from "@bitwarden/legacy-crypto";
@@ -36,9 +38,13 @@ const secret = {
 describe("SecretsManagerService", () => {
   let service: SecretsManagerService;
   let apiService: MockProxy<ApiService>;
+  let syncService: MockProxy<SyncService>;
+  let organizations: { id: string; useSecretsManager: boolean }[];
 
   beforeEach(() => {
     apiService = mock<ApiService>();
+    syncService = mock<SyncService>();
+    organizations = [{ id: "o1", useSecretsManager: true }];
     const keyService = mock<KeyService>();
     keyService.orgKeys$.mockReturnValue(of({ o1: {} } as any));
     // Encrypting only marks the text, so that the requests can be read
@@ -55,6 +61,8 @@ describe("SecretsManagerService", () => {
         { provide: I18nService, useValue: { t: (key: string) => key } },
         { provide: KeyGenerationService, useValue: mock<KeyGenerationService>() },
         { provide: KeyService, useValue: keyService },
+        { provide: OrganizationService, useValue: { organizations$: () => of(organizations) } },
+        { provide: SyncService, useValue: syncService },
       ],
     });
     service = TestBed.inject(SecretsManagerService);
@@ -74,6 +82,39 @@ describe("SecretsManagerService", () => {
     alterHeaders(headers);
     expect(headers.get("Authorization")).toBe("Bearer token");
     expect(apiService.getActiveBearerToken).toHaveBeenCalledWith("user");
+  });
+
+  it("switches on and syncs until the organization shows it", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send.mockResolvedValue({ enabled: false });
+    syncService.fullSync.mockResolvedValueOnce(true).mockImplementationOnce(async () => {
+      organizations = [{ id: "o1", useSecretsManager: false }];
+      return true;
+    });
+
+    await service.setEnabled("o1", false);
+
+    expect(apiService.send.mock.calls[0].slice(0, 3)).toEqual([
+      "PUT",
+      "/organizations/o1/secrets-manager",
+      { enabled: false },
+    ]);
+    expect(syncService.fullSync).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["syncs when the Secrets Manager was switched off meanwhile", false, 1],
+    ["does not sync when only one thing is gone", true, 0],
+  ])("%s", async (_, useSecretsManager, syncs) => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send.mockRejectedValue(new ErrorResponse({}, 404));
+    apiService.getProfile.mockResolvedValue({
+      organizations: [{ id: "o1", useSecretsManager }],
+    } as any);
+
+    await expect(service.getProjects("o1")).rejects.toBeInstanceOf(ErrorResponse);
+
+    expect(syncService.fullSync).toHaveBeenCalledTimes(syncs);
   });
 
   it("hands on a 401 of the Secrets Manager as an error", async () => {

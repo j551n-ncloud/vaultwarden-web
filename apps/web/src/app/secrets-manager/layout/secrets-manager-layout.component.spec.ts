@@ -1,13 +1,15 @@
 import { TestBed } from "@angular/core/testing";
 import { ActivatedRoute, Router } from "@angular/router";
-import { mock } from "jest-mock-extended";
+import { mock, MockProxy } from "jest-mock-extended";
 import { BehaviorSubject, EMPTY, of } from "rxjs";
 
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
+import { OrganizationUserType } from "@bitwarden/common/admin-console/enums";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
 import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
+import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { DialogService } from "@bitwarden/components";
 
 import { SecretsManagerService } from "../shared/secrets-manager.service";
@@ -28,6 +30,7 @@ const organization = (changes = {}) => ({
 describe("secrets manager layout", () => {
   const router = mock<Router>();
   const dialogService = mock<DialogService>();
+  let secretsManagerService: MockProxy<SecretsManagerService>;
   let organizations: BehaviorSubject<unknown[]>;
   let status: BehaviorSubject<AuthenticationStatus>;
 
@@ -49,13 +52,14 @@ describe("secrets manager layout", () => {
   });
 
   async function open(admin: boolean) {
-    const secretsManagerService = mock<SecretsManagerService>();
+    secretsManagerService = mock<SecretsManagerService>();
     secretsManagerService.projects$.mockReturnValue(of([]));
     TestBed.configureTestingModule({
       providers: [
         { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
         { provide: AuthService, useValue: { authStatusFor$: () => status } },
         { provide: DialogService, useValue: dialogService },
+        { provide: ValidationService, useValue: mock<ValidationService>() },
         { provide: ActivatedRoute, useValue: { params: of({ organizationId: "o1" }) } },
         { provide: I18nService, useValue: { t: (key: string) => key } },
         { provide: OrganizationService, useValue: { organizations$: () => organizations } },
@@ -127,5 +131,32 @@ describe("secrets manager layout", () => {
     expect(dialogService.closeAll).not.toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(["/sm", "o1", "secrets"]);
     Object.defineProperty(router, "url", { value: "", configurable: true });
+  });
+
+  const off = {
+    type: OrganizationUserType.Owner,
+    enabled: true,
+    useSecretsManager: false,
+    canAccessSecretsManager: false,
+  };
+
+  it("asks nothing and shows no pages to an Owner while it is off", async () => {
+    organizations.next([organization({ ...off, isAdmin: true })]);
+
+    const routes = await open(true);
+
+    expect(routes()).toEqual([]);
+    expect(secretsManagerService.projects$).not.toHaveBeenCalled();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it("stays and closes dialogs when an Owner's organization is switched off", async () => {
+    const routes = await open(true);
+
+    organizations.next([organization(off)]);
+
+    expect(ours.close).toHaveBeenCalled();
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(routes()).toBeDefined();
   });
 });

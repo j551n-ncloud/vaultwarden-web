@@ -22505,5 +22505,32 @@
         "example": "Apps"
       }
     }
+  },
+  "smOffTitle": {
+    "message": "Secrets Manager is off for this organization"
+  },
+  "smOffText": {
+    "message": "Switch it on to store secrets for machines. Only an Owner can do this."
+  },
+  "smSwitchOn": {
+    "message": "Switch on Secrets Manager"
+  },
+  "smSwitchOff": {
+    "message": "Switch off Secrets Manager"
+  },
+  "smSwitchOffTitle": {
+    "message": "Switch off Secrets Manager?"
+  },
+  "smSwitchOffText": {
+    "message": "The machine accounts of this organization can no longer read any secret. Nothing is deleted. You can switch it on again."
+  },
+  "smSwitchOffAccept": {
+    "message": "Switch off"
+  },
+  "smSwitchNotShown": {
+    "message": "The Secrets Manager was switched, but your vault could not be synced. Sync your vault and reload the page."
+  },
+  "smEventSwitched": {
+    "message": "Switched the Secrets Manager on or off"
   }
 }

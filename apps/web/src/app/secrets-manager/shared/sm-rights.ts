@@ -2,6 +2,7 @@ import { inject, Injectable } from "@angular/core";
 import {
   combineLatest,
   distinctUntilChanged,
+  filter,
   firstValueFrom,
   map,
   Observable,
@@ -85,10 +86,19 @@ export class SmRightsService {
    * access to projects changes, which the organization itself doesn't show.
    */
   changes$(organizationId: string): Observable<void> {
+    // Nothing is loaded again for an organization which switched the Secrets Manager off
+    const off$ = this.accountService.activeAccount$.pipe(
+      getUserId,
+      switchMap((userId) => this.organizationService.organizations$(userId)),
+      getById(organizationId),
+      map((organization) => organization?.useSecretsManager === false),
+    );
     return combineLatest([
       this.rights$(organizationId),
       this.syncService.activeUserLastSync$(),
+      off$,
     ]).pipe(
+      filter(([, , off]) => !off),
       distinctUntilChanged(
         ([rights, synced], [other, otherSynced]) =>
           rights === other && synced?.getTime() === otherSynced?.getTime(),

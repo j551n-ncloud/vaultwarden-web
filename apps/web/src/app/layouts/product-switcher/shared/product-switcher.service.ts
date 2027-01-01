@@ -29,6 +29,8 @@ import { SyncService } from "@bitwarden/common/platform/sync";
 import { ProviderService, ProviderType, Provider } from "@bitwarden/common/provider";
 import { BitwardenIcon } from "@bitwarden/components";
 
+import { isSmOffForOwner } from "../../../secrets-manager/shared/sm-switch";
+
 export type ProductSwitcherItem = {
   /**
    * Displayed name
@@ -184,10 +186,13 @@ export class ProductSwitcherService {
         }
 
         // If the active route org doesn't have access to SM, find the first org that does.
+        // An Owner also gets to one which has it off, to switch it on.
         const smOrg =
-          routeOrg?.canAccessSecretsManager && routeOrg?.enabled == true
+          (routeOrg?.canAccessSecretsManager && routeOrg?.enabled == true) ||
+          isSmOffForOwner(routeOrg)
             ? routeOrg
-            : orgs.find((o) => o.canAccessSecretsManager && o.enabled == true);
+            : (orgs.find((o) => o.canAccessSecretsManager && o.enabled == true) ??
+              orgs.find(isSmOffForOwner));
 
         // If the active route org doesn't have access to AC, find the first org that does.
         const acOrg =

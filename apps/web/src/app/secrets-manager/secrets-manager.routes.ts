@@ -15,6 +15,7 @@ import { MachineAccountsComponent } from "./machine-accounts/machine-accounts.co
 import { ProjectsComponent } from "./projects/projects.component";
 import { SecretsComponent } from "./secrets/secrets.component";
 import { SmRightsService } from "./shared/sm-rights";
+import { hasSmPage, isSmOffForOwner } from "./shared/sm-switch";
 import { SmTrashComponent } from "./trash/sm-trash.component";
 
 const openFirstOrganization: CanActivateFn = async () => {
@@ -27,9 +28,13 @@ const openFirstOrganization: CanActivateFn = async () => {
       switchMap((userId) => organizationService.organizations$(userId)),
     ),
   );
-  const [first] = organizations
-    .filter(({ canAccessSecretsManager, enabled }) => canAccessSecretsManager && enabled)
+  const sorted = organizations
+    .filter((organization) => organization.enabled)
     .sort((a, b) => a.name.localeCompare(b.name));
+  // One which has it on, before one which an Owner could switch on
+  const first =
+    sorted.find((organization) => organization.canAccessSecretsManager) ??
+    sorted.find(isSmOffForOwner);
   return router.createUrlTree(first ? ["/sm", first.id] : ["/"]);
 };
 
@@ -47,9 +52,8 @@ export const secretsManagerRoutes: Routes = [
   {
     path: ":organizationId",
     component: SecretsManagerLayoutComponent,
-    canActivate: [
-      organizationPermissionsGuard((organization) => organization.canAccessSecretsManager),
-    ],
+    // While it is off, an Owner gets the page which says so, and none of the pages below is created
+    canActivate: [organizationPermissionsGuard(hasSmPage)],
     children: [
       { path: "", pathMatch: "full", redirectTo: "secrets" },
       {

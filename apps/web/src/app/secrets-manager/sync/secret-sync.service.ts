@@ -95,7 +95,7 @@ export class SecretSyncService {
     const listed: SmSecretListItem[] = [];
     for (const organization of organizations) {
       const { id, enabled, canAccessSecretsManager } = organization;
-      if (enabled && canAccessSecretsManager) {
+      if (enabled && canAccessSecretsManager && !(await this.isSwitchedOff(id, userId))) {
         try {
           const { connect } = rightsOf(organization);
           await this.syncOrganization(id, userId, connect, result, listed);
@@ -144,6 +144,10 @@ export class SecretSyncService {
       if (entry == null) {
         continue;
       }
+      // Somebody else can switch the Secrets Manager off while the secrets are synced
+      if (await this.isSwitchedOff(organizationId, userId)) {
+        return;
+      }
       try {
         await this.syncSecret(organizationId, item, entry, userId, result);
       } catch (error) {
@@ -151,6 +155,18 @@ export class SecretSyncService {
           this.logFailure(`Can't sync the connected secret ${id}`, error);
         }
       }
+    }
+  }
+
+  private async isSwitchedOff(organizationId: string, userId: UserId): Promise<boolean> {
+    const organizations = await firstValueFrom(this.organizationService.organizations$(userId));
+    return organizations.find(({ id }) => id === organizationId)?.useSecretsManager === false;
+  }
+
+  /** A question can be open while the Secrets Manager of its organization is switched off. */
+  private async checkSwitchedOn({ userId, secret }: SyncQuestion) {
+    if (await this.isSwitchedOff(secret.organizationId, userId)) {
+      throw new Error(this.i18nService.t("smOffTitle"));
     }
   }
 
@@ -200,10 +216,9 @@ export class SecretSyncService {
   }
 
   /** The entry gets the value of the secret, like when the user edits it. */
-  async useSecretValue(
-    { userId, secret, entry }: SyncQuestion,
-    stillWanted?: () => boolean,
-  ): Promise<void> {
+  async useSecretValue(question: SyncQuestion, stillWanted?: () => boolean): Promise<void> {
+    await this.checkSwitchedOn(question);
+    const { userId, secret, entry } = question;
     const stored = await this.cipherService.get(entry.id, userId);
     // Not the shared view, which every other page shows too
     const edited = stored && (await this.cipherService.decrypt(stored, userId));
@@ -258,10 +273,9 @@ export class SecretSyncService {
   }
 
   /** The value which the secret has now becomes a version. */
-  async useVaultValue(
-    { secret, entry, vaultValue }: SyncQuestion,
-    stillWanted?: () => boolean,
-  ): Promise<void> {
+  async useVaultValue(question: SyncQuestion, stillWanted?: () => boolean): Promise<void> {
+    await this.checkSwitchedOn(question);
+    const { secret, entry, vaultValue } = question;
     if (vaultValue != null && isTooLong(vaultValue)) {
       throw new Error(this.i18nService.t("smValueTooLong"));
     }
@@ -269,7 +283,9 @@ export class SecretSyncService {
   }
 
   /** Until one of them gets a new value again. */
-  async keepBoth({ secret, entry }: SyncQuestion, stillWanted?: () => boolean): Promise<void> {
+  async keepBoth(question: SyncQuestion, stillWanted?: () => boolean): Promise<void> {
+    await this.checkSwitchedOn(question);
+    const { secret, entry } = question;
     await this.save(secret, linkTo(secret.link, entry, true), undefined, stillWanted);
   }
 
