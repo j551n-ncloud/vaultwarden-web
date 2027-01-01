@@ -3,6 +3,8 @@ import { afterNextRender, inject, signal, Signal } from "@angular/core";
 
 import { CdkDialogRef, DialogRef, DialogService } from "@bitwarden/components";
 
+import { askSm, dialogOwner } from "./sm-dialogs";
+
 export interface DialogGuard {
   readonly saving: Signal<boolean>;
   /** Runs it once at a time. Until it is done, the dialog can't be closed. */
@@ -19,6 +21,7 @@ export function guardDialog(hasChanges: () => boolean): DialogGuard {
   const dialogService = inject(DialogService);
   const cdkDialog = inject(Dialog);
   const saving = signal(false);
+  const owner = dialogOwner();
   let asking = false;
 
   dialogRef.closePredicate = async (saved) => {
@@ -30,13 +33,17 @@ export function guardDialog(hasChanges: () => boolean): DialogGuard {
     }
     asking = true;
     try {
-      return await dialogService.openSimpleDialog({
-        title: { key: "discardEditsTitle" },
-        content: { key: "discardEditsConfirmation" },
-        type: "danger",
-        acceptButtonText: { key: "discardEdits" },
-        cancelButtonText: { key: "backToEditing" },
-      });
+      return await askSm(
+        dialogService,
+        {
+          title: { key: "discardEditsTitle" },
+          content: { key: "discardEditsConfirmation" },
+          type: "danger",
+          acceptButtonText: { key: "discardEdits" },
+          cancelButtonText: { key: "backToEditing" },
+        },
+        owner,
+      );
     } finally {
       asking = false;
     }

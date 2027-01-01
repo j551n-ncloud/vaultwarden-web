@@ -1,7 +1,7 @@
 import { TestBed } from "@angular/core/testing";
 import { Validators } from "@angular/forms";
 import { mock } from "jest-mock-extended";
-import { BehaviorSubject, of } from "rxjs";
+import { BehaviorSubject, of, Subject } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
@@ -61,7 +61,12 @@ describe("secret dialog", () => {
   const passwordRepromptService = mock<PasswordRepromptService>();
 
   let admin: boolean;
-  beforeEach(() => (admin = true));
+  let changes: Subject<void>;
+  let destroy: () => void;
+  beforeEach(() => {
+    admin = true;
+    changes = new Subject();
+  });
 
   /** Without the template, only what it would call. */
   async function open(
@@ -93,7 +98,10 @@ describe("secret dialog", () => {
         },
         { provide: DialogRef, useValue: mock<DialogRef>() },
         { provide: SecretsManagerService, useValue: secretsManagerService },
-        { provide: SmRightsService, useValue: { rights: async () => new SmRights(admin) } },
+        {
+          provide: SmRightsService,
+          useValue: { rights: async () => new SmRights(admin), changes$: () => changes },
+        },
         { provide: PasswordRepromptService, useValue: passwordRepromptService },
         {
           provide: AccountService,
@@ -111,6 +119,7 @@ describe("secret dialog", () => {
     const fixture = TestBed.createComponent(SecretDialogComponent);
     await fixture.whenStable();
     await new Promise((resolve) => setTimeout(resolve));
+    destroy = () => fixture.destroy();
     return fixture.componentInstance as any;
   }
 
@@ -238,13 +247,17 @@ describe("secret dialog", () => {
 
     await dialog.submit();
 
-    expect(secretsManagerService.createSecret).toHaveBeenCalledWith("o1", {
-      name: "NAME",
-      value: "from\nvault",
-      note: "",
-      projectId: null,
-      link: newLink,
-    });
+    expect(secretsManagerService.createSecret).toHaveBeenCalledWith(
+      "o1",
+      {
+        name: "NAME",
+        value: "from\nvault",
+        note: "",
+        projectId: null,
+        link: newLink,
+      },
+      expect.any(Function),
+    );
   });
 
   describe("for a member", () => {
@@ -334,6 +347,177 @@ describe("secret dialog", () => {
 
       expect(secretsManagerService.updateSecret.mock.calls[0][1]).toEqual({ value: "other" });
       expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("while it is open", () => {
+    const apps = { id: "p1", name: "Apps", originalName: "Apps", write: true } as SmProject;
+    const other = { id: "p3", name: "Other", originalName: "Other", write: true } as SmProject;
+    const saved = {
+      originalName: "NAME",
+      value: "old",
+      write: true,
+      project: { id: "p1", name: "Apps" },
+    };
+    const item = (rights: object = {}) =>
+      ({ id: "s1", write: true, connected: false, link: null, ...rights }) as never;
+    const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+    async function openAsMember(
+      secret: Partial<SmSecret> | undefined = saved,
+      projects = [apps, other],
+      projectId?: string,
+    ) {
+      admin = false;
+      return await open(secret, projects, projectId);
+    }
+
+    /** What the lists say by now, then a sync. */
+    async function sync(items: never[], projects = [apps, other]) {
+      secretsManagerService.getSecrets.mockResolvedValue(items);
+      secretsManagerService.getProjects.mockResolvedValue(projects);
+      changes.next();
+      await settle();
+    }
+
+    const closed = () => TestBed.inject(DialogRef).close as jest.Mock;
+
+    it("closes when the secret is gone from the list, with its project left", async () => {
+      const dialog = await openAsMember();
+      dialog.form.controls.value.setValue("typed");
+
+      // The project is still listed with write, the secret moved or was deleted
+      await sync([], [apps, other]);
+      await dialog.submit();
+
+      expect(closed()).toHaveBeenCalled();
+      expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
+    });
+
+    it("stays when nothing changed, and asks for no value again", async () => {
+      const dialog = await openAsMember();
+
+      await sync([item()]);
+
+      expect(closed()).not.toHaveBeenCalled();
+      expect(dialog.readOnly()).toBe(false);
+      expect(secretsManagerService.getSecret).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([{ write: false }, { connected: true }])(
+      "turns into the view with what is saved with %j",
+      async (rights) => {
+        const dialog = await openAsMember();
+        dialog.form.controls.value.setValue("typed");
+        dialog.form.controls.value.markAsDirty();
+
+        await sync([item(rights)]);
+        await dialog.submit();
+
+        expect(dialog.readOnly()).toBe(true);
+        expect(dialog.lowered()).toBe(true);
+        expect(dialog.form.getRawValue().value).toBe("old");
+        expect(dialog.form.dirty).toBe(false);
+        expect(dialog.form.controls.name.hasValidator(Validators.required)).toBe(false);
+        expect(closed()).not.toHaveBeenCalled();
+        expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["lowered", "closed"])(
+      "tells a save which waits not to send once it is %s",
+      async (how) => {
+        const dialog = await openAsMember();
+        let refuse: () => void;
+        let wanted: () => boolean;
+        secretsManagerService.updateSecret.mockImplementation(
+          (_, __, stillWanted) =>
+            new Promise((_, reject) => {
+              wanted = stillWanted!;
+              refuse = () => reject(new Error("not wanted"));
+            }),
+        );
+        dialog.form.controls.value.setValue("typed");
+        const saving = dialog.submit();
+        expect(wanted!()).toBe(true);
+
+        if (how === "closed") {
+          destroy();
+        } else {
+          await sync([item({ write: false })]);
+        }
+
+        expect(wanted!()).toBe(false);
+        refuse!();
+        await saving;
+        expect(TestBed.inject(ToastService).showToast).not.toHaveBeenCalled();
+        expect(closed()).not.toHaveBeenCalled();
+      },
+    );
+
+    it("sends nothing after it was destroyed", async () => {
+      const dialog = await openAsMember();
+      dialog.form.controls.value.setValue("typed");
+      destroy();
+
+      await dialog.submit();
+      await dialog.copyValue();
+
+      expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
+    });
+
+    it("closes a new secret when its project can't be written anymore", async () => {
+      await openAsMember(null as never, [apps, other], "p1");
+
+      await sync([], [{ ...apps, write: false }, other]);
+
+      expect(closed()).toHaveBeenCalled();
+    });
+
+    it("keeps a new secret whose project can still be written", async () => {
+      const dialog = await openAsMember(null as never, [apps, other], "p1");
+
+      await sync([], [apps]);
+
+      expect(closed()).not.toHaveBeenCalled();
+      expect(dialog.projects()).toEqual([apps]);
+    });
+
+    it("closes with the error when the rights can't be read", async () => {
+      await openAsMember();
+      const failed = new Error("offline");
+      secretsManagerService.getSecrets.mockRejectedValue(failed);
+
+      changes.next();
+      await settle();
+
+      expect(TestBed.inject(ValidationService).showError).toHaveBeenCalledWith(failed);
+      expect(closed()).toHaveBeenCalled();
+    });
+
+    it("reads no lists again for an Owner or Admin", async () => {
+      await open(saved);
+      await sync([]);
+
+      expect(secretsManagerService.getSecrets).not.toHaveBeenCalled();
+      expect(closed()).not.toHaveBeenCalled();
+    });
+
+    it("takes nothing from a generator which is answered after it was closed", async () => {
+      const dialog = await openAsMember();
+      const answer = new Subject<unknown>();
+      (TestBed.inject(DialogService).open as jest.Mock).mockReturnValue({
+        closed: answer,
+        close: jest.fn(),
+      });
+      const generating = dialog.generate();
+
+      destroy();
+      answer.next({ action: "selected", generatedValue: "generated" });
+      answer.complete();
+      await generating;
+
+      expect(dialog.form.getRawValue().value).toBe("old");
     });
   });
 });

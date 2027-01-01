@@ -18,6 +18,7 @@ import { EventService } from "../../dirt/event-logs/services/event.service";
 import { HeaderModule } from "../../layouts/header/header.module";
 import { SharedModule } from "../../shared";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { dialogOwner } from "../shared/sm-dialogs";
 import { SmNamesService } from "../shared/sm-names.service";
 import { SmRightsService } from "../shared/sm-rights";
 
@@ -66,6 +67,7 @@ export class SmEventsComponent implements OnInit {
   private readonly smRightsService = inject(SmRightsService);
   private readonly validationService = inject(ValidationService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly owner = dialogOwner();
 
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
@@ -90,7 +92,9 @@ export class SmEventsComponent implements OnInit {
     try {
       await this.update();
     } catch (error) {
-      this.validationService.showError(error);
+      if (this.owner.isOpen()) {
+        this.validationService.showError(error);
+      }
     }
   }
 
@@ -112,7 +116,11 @@ export class SmEventsComponent implements OnInit {
       }
       const [response, members, machineAccounts, projects, secrets] = await Promise.all([
         this.secretsManagerService.getEvents(organizationId, start, end, null),
-        orNothing(this.smNamesService.members(organizationId).then(({ byUserId }) => byUserId)),
+        orNothing(
+          this.smNamesService
+            .members(organizationId, () => this.owner.isOpen())
+            .then(({ byUserId }) => byUserId),
+        ),
         orNothing(this.smNamesService.machineAccounts(organizationId)),
         orNothing(this.smNamesService.projects(organizationId)),
         orNothing(this.smNamesService.secrets(organizationId)),

@@ -5,6 +5,7 @@ import { PlatformUtilsService } from "@bitwarden/common/platform/abstractions/pl
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { DialogService, ToastService } from "@bitwarden/components";
 
+import { askSm, DialogOwner } from "./sm-dialogs";
 import { hasControlCharacters, hasHiddenCharacters } from "./visible-text";
 
 class NotCopied extends Error {}
@@ -23,10 +24,15 @@ export class SecretCopyService {
   private newest = 0;
 
   /** Call it directly in the click, before any waiting. `null` is a text which can't be decrypted. */
-  async copy(text: Promise<string | null>, label: Label = "value"): Promise<void> {
+  async copy(
+    text: Promise<string | null>,
+    label: Label = "value",
+    /** The dialog it was copied from. Nothing is copied or asked for it once it is gone. */
+    owner?: DialogOwner,
+  ): Promise<void> {
     const request = ++this.newest;
     // A slow answer must not replace what was copied after it
-    const isNewest = () => request === this.newest;
+    const isNewest = () => request === this.newest && owner?.isOpen() !== false;
     const isSuspicious = label === "name" ? hasHiddenCharacters : hasControlCharacters;
     try {
       const copied = this.write(text, (content) => isNewest() && !isSuspicious(content));
@@ -39,13 +45,17 @@ export class SecretCopyService {
       }
       let done: boolean;
       if (isSuspicious(content)) {
-        const confirmed = await this.dialogService.openSimpleDialog({
-          title: { key: "smControlCharactersTitle" },
-          content: { key: "smControlCharactersDesc" },
-          type: "warning",
-          acceptButtonText: { key: "copy" },
-        });
-        if (!confirmed) {
+        const confirmed = await askSm(
+          this.dialogService,
+          {
+            title: { key: "smControlCharactersTitle" },
+            content: { key: "smControlCharactersDesc" },
+            type: "warning",
+            acceptButtonText: { key: "copy" },
+          },
+          owner,
+        );
+        if (!confirmed || !isNewest()) {
           return;
         }
         done = await this.write(Promise.resolve(content), () => true);
@@ -64,7 +74,9 @@ export class SecretCopyService {
         message: this.i18nService.t("valueCopied", this.i18nService.t(label)),
       });
     } catch (error) {
-      this.validationService.showError(error);
+      if (owner?.isOpen() !== false) {
+        this.validationService.showError(error);
+      }
     }
   }
 

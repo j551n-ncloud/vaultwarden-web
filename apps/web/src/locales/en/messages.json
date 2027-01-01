@@ -22481,5 +22481,11 @@
   },
   "smPeopleConflictNotLoaded": {
     "message": "The access was changed meanwhile and could not be loaded again, so nothing was saved. Close this dialog and open it again."
+  },
+  "smDialogAccessLost": {
+    "message": "The dialog was closed. You no longer have access to it, or it was deleted."
+  },
+  "smNowReadOnly": {
+    "message": "You can only read this secret now. Unsaved changes are discarded."
   }
 }

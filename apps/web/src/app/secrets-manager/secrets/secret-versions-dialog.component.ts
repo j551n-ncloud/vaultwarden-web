@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
+import { from, switchMap } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
@@ -12,6 +14,7 @@ import { SharedModule } from "../../shared";
 import { SecretCopyService } from "../shared/secret-copy.service";
 import { SmSecret, SmSecretListItem } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { askSm, dialogOwner, forceClose, smDialog } from "../shared/sm-dialogs";
 import { SmNamesService } from "../shared/sm-names.service";
 import { NO_RIGHTS, SmRightsService } from "../shared/sm-rights";
 
@@ -55,18 +58,76 @@ export class SecretVersionsDialogComponent {
   private readonly entry = signal<CipherView | undefined>(undefined);
   private readonly passwordGiven = signal(false);
 
+  private readonly owner = dialogOwner();
+  private readonly loaded: Promise<void>;
+
   constructor() {
-    void this.load();
+    this.loaded = this.load();
+    this.smRightsService
+      .changes$(this.secret.organizationId)
+      .pipe(
+        switchMap(() => from(this.readAccess())),
+        takeUntilDestroyed(),
+      )
+      .subscribe((follow) => follow());
+  }
+
+  /** Asks what a member may do by now, and returns what follows from it. No value is asked for again. */
+  private async readAccess(): Promise<() => void> {
+    try {
+      await this.loaded;
+      const { organizationId, id } = this.secret;
+      const rights = await this.smRightsService.rights(organizationId);
+      // Owners and Admins don't lose access to single projects
+      if (rights.manage) {
+        return () => {};
+      }
+      // Not a member when it was opened: names are shown which a member must not see
+      if (this.rights().manage) {
+        return () => this.leave();
+      }
+      const secrets = await this.secretsManagerService.getSecrets(organizationId);
+      const item = secrets.find((secret) => secret.id === id);
+      if (!item) {
+        return () => this.leave();
+      }
+      return () => {
+        const current = this.current();
+        if (current && this.mayWrite() && !rights.mayWrite(item)) {
+          this.owner.closeOwn();
+          this.current.set({ ...current, write: item.write, connected: item.connected });
+        }
+      };
+    } catch (error) {
+      // What can't be checked is not shown any longer
+      return () => this.leave(error);
+    }
+  }
+
+  private leave(error?: unknown) {
+    this.owner.end();
+    if (error === undefined) {
+      this.toastService.showToast({
+        variant: "warning",
+        message: this.i18nService.t("smDialogAccessLost"),
+      });
+    } else {
+      this.validationService.showError(error);
+    }
+    forceClose(this.dialogRef);
   }
 
   private async load() {
     const { organizationId, id } = this.secret;
     try {
       const rights = await this.smRightsService.rights(organizationId);
+      if (!this.owner.isOpen()) {
+        return;
+      }
       // Members get no names: the server refuses these lists to them, and at an official path that logs them out
       const names = rights.manage
         ? Promise.all([
-            this.smNamesService.members(organizationId),
+            this.smNamesService.members(organizationId, () => this.owner.isOpen()),
             this.smNamesService.machineAccounts(organizationId),
             // No names for somebody who isn't an Owner or Admin anymore, the values are still theirs to see
           ]).catch((): null => null)
@@ -76,6 +137,9 @@ export class SecretVersionsDialogComponent {
         this.secretsManagerService.getSecret(organizationId, id),
         names,
       ]);
+      if (!this.owner.isOpen()) {
+        return;
+      }
       this.rights.set(rights);
       this.current.set(secret);
       const setBy = ({ fromVault, editor }: SecretHistoryRow) => {
@@ -104,8 +168,10 @@ export class SecretVersionsDialogComponent {
         })),
       );
     } catch (error) {
-      this.validationService.showError(error);
-      await this.dialogRef.close();
+      if (this.owner.isOpen()) {
+        this.validationService.showError(error);
+        await this.dialogRef.close();
+      }
     }
   }
 
@@ -136,7 +202,7 @@ export class SecretVersionsDialogComponent {
   }
 
   protected async toggle(row: HistoryRow) {
-    if (row.shown || (await this.mayUse(row))) {
+    if (row.shown || ((await this.mayUse(row)) && this.owner.isOpen())) {
       row.shown = !row.shown;
       // A new array, so that the table is drawn again after the question for the master password
       this.rows.update((rows) => [...rows!]);
@@ -145,7 +211,7 @@ export class SecretVersionsDialogComponent {
 
   protected async copy(row: HistoryRow) {
     if (row.type !== "vault" || this.passwordGiven() || (await this.mayUse(row))) {
-      await this.secretCopyService.copy(Promise.resolve(row.value));
+      await this.secretCopyService.copy(Promise.resolve(row.value), "value", this.owner);
     }
   }
 
@@ -162,11 +228,12 @@ export class SecretVersionsDialogComponent {
       return;
     }
     if (await this.mayUse(row)) {
-      await this.save("secretEdited", () =>
-        this.secretsManagerService.updateSecret(this.current()!, {
-          value,
-          link: linkTo(this.entry()!, this.current()!.link!),
-        }),
+      await this.save("secretEdited", (wanted) =>
+        this.secretsManagerService.updateSecret(
+          this.current()!,
+          { value, link: linkTo(this.entry()!, this.current()!.link!) },
+          wanted,
+        ),
       );
     }
   }
@@ -175,33 +242,43 @@ export class SecretVersionsDialogComponent {
     if (!this.mayWrite()) {
       return;
     }
-    const confirmed = await this.dialogService.openSimpleDialog({
-      title: { key: "restoreVersionConfirmTitle" },
-      content: { key: "restoreVersionConfirmMessage" },
-      type: "warning",
-      acceptButtonText: { key: "restore" },
-    });
+    const confirmed = await askSm(
+      this.dialogService,
+      {
+        title: { key: "restoreVersionConfirmTitle" },
+        content: { key: "restoreVersionConfirmMessage" },
+        type: "warning",
+        acceptButtonText: { key: "restore" },
+      },
+      this.owner,
+    );
     if (confirmed) {
-      await this.save("secretVersionRestored", () =>
-        this.secretsManagerService.restoreSecretVersion(this.current()!, versionId!),
+      await this.save("secretVersionRestored", (wanted) =>
+        this.secretsManagerService.restoreSecretVersion(this.current()!, versionId!, wanted),
       );
     }
   }
 
-  private async save(message: string, action: () => Promise<void>) {
-    if (this.saving()) {
+  private async save(message: string, action: (wanted: () => boolean) => Promise<void>) {
+    const wanted = () => this.owner.isOpen() && this.mayWrite();
+    if (!wanted() || this.saving()) {
       return;
     }
     this.saving.set(true);
     this.dialogRef.disableClose = true;
     try {
-      await action();
+      await action(wanted);
     } catch (error) {
-      this.validationService.showError(error);
+      if (wanted()) {
+        this.validationService.showError(error);
+      }
       return;
     } finally {
       this.dialogRef.disableClose = false;
       this.saving.set(false);
+    }
+    if (!this.owner.isOpen()) {
+      return;
     }
     this.toastService.showToast({ variant: "success", message: this.i18nService.t(message) });
     await this.dialogRef.close(true);
@@ -210,4 +287,4 @@ export class SecretVersionsDialogComponent {
 
 /** Closes with `true` when the value was changed. */
 export const openSecretVersionsDialog = (dialogService: DialogService, data: SmSecretListItem) =>
-  dialogService.open<boolean, SmSecretListItem>(SecretVersionsDialogComponent, { data });
+  smDialog(dialogService.open<boolean, SmSecretListItem>(SecretVersionsDialogComponent, { data }));

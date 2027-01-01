@@ -16,6 +16,7 @@ describe("machine account dialog", () => {
   const secretsManagerService = mock<SecretsManagerService>();
 
   beforeEach(() => mockReset(secretsManagerService));
+  let destroy: () => void;
 
   const project = (id: string, originalName = id) =>
     ({ id, name: originalName, originalName }) as SmProject;
@@ -55,6 +56,7 @@ describe("machine account dialog", () => {
     });
     const fixture = TestBed.createComponent(MachineAccountDialogComponent);
     await fixture.whenStable();
+    destroy = () => fixture.destroy();
     return fixture.componentInstance as any;
   }
 
@@ -109,6 +111,7 @@ describe("machine account dialog", () => {
       [row("other"), row("Apps"), row("Apps/a")],
       false,
       "1",
+      expect.any(Function),
     );
   });
 
@@ -132,6 +135,7 @@ describe("machine account dialog", () => {
       [row("other"), row("Apps")],
       false,
       "1",
+      expect.any(Function),
     );
   });
 
@@ -144,5 +148,51 @@ describe("machine account dialog", () => {
     await dialog.submit();
 
     expect(secretsManagerService.setProjectAccess).toHaveBeenCalled();
+  });
+
+  it("saves nothing when it was closed while the names were read", async () => {
+    const dialog = await pickApps();
+    let answer: (projects: SmProject[]) => void;
+    secretsManagerService.getProjects.mockReturnValue(new Promise((done) => (answer = done)));
+    const saving = dialog.submit();
+
+    destroy();
+    answer!([project("Apps"), project("Apps/a")]);
+    await saving;
+
+    expect(secretsManagerService.setProjectAccess).not.toHaveBeenCalled();
+  });
+
+  it("tells a write which waits not to send once it was closed, and shows nothing", async () => {
+    const dialog = await pickApps();
+    let wanted: () => boolean;
+    let refuse: () => void;
+    secretsManagerService.setProjectAccess.mockImplementation(
+      (_, __, ___, ____, stillWanted) =>
+        new Promise((_, reject) => {
+          wanted = stillWanted!;
+          refuse = () => reject(new Error("not wanted"));
+        }),
+    );
+    const saving = dialog.submit();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(wanted!()).toBe(true);
+
+    destroy();
+    expect(wanted!()).toBe(false);
+    refuse!();
+
+    await expect(saving).resolves.toBeUndefined();
+  });
+
+  it("does not set the access after it was closed during the rename", async () => {
+    const dialog = await pickApps();
+    secretsManagerService.renameMachineAccount.mockImplementation(async () => destroy());
+    dialog.form.controls.name.setValue("deploy");
+
+    await dialog.submit();
+
+    expect(secretsManagerService.renameMachineAccount).toHaveBeenCalled();
+    expect(secretsManagerService.setProjectAccess).not.toHaveBeenCalled();
   });
 });

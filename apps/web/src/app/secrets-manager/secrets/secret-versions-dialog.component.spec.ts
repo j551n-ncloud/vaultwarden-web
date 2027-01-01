@@ -1,6 +1,6 @@
 import { TestBed } from "@angular/core/testing";
 import { mock, mockReset } from "jest-mock-extended";
-import { of } from "rxjs";
+import { of, Subject } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
@@ -24,7 +24,11 @@ describe("earlier values of a secret, for a member", () => {
   const smNamesService = mock<SmNamesService>();
   const validationService = mock<ValidationService>();
 
+  let synced: Subject<void>;
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+
   beforeEach(() => {
+    synced = new Subject();
     mockReset(secretsManagerService);
     mockReset(smNamesService);
     mockReset(validationService);
@@ -61,7 +65,10 @@ describe("earlier values of a secret, for a member", () => {
         { provide: SecretCopyService, useValue: mock<SecretCopyService>() },
         { provide: SecretsManagerService, useValue: secretsManagerService },
         { provide: SmNamesService, useValue: smNamesService },
-        { provide: SmRightsService, useValue: { rights: async () => new SmRights(false) } },
+        {
+          provide: SmRightsService,
+          useValue: { rights: async () => new SmRights(false), changes$: () => synced },
+        },
         { provide: ToastService, useValue: mock<ToastService>() },
         { provide: ValidationService, useValue: validationService },
       ],
@@ -74,6 +81,7 @@ describe("earlier values of a secret, for a member", () => {
       element: fixture.nativeElement as HTMLElement,
       component: fixture.componentInstance as any,
       dialogRef,
+      fixture,
     };
   }
 
@@ -95,7 +103,7 @@ describe("earlier values of a secret, for a member", () => {
       expect(controlsOf(element)).not.toContain("restoreThisVersion");
 
       await component.restore({ versionId: "v1" });
-      expect(TestBed.inject(DialogService).openSimpleDialog).not.toHaveBeenCalled();
+      expect(TestBed.inject(DialogService).openSimpleDialogRef).not.toHaveBeenCalled();
       expect(secretsManagerService.restoreSecretVersion).not.toHaveBeenCalled();
     },
   );
@@ -108,5 +116,80 @@ describe("earlier values of a secret, for a member", () => {
 
     expect(validationService.showError).toHaveBeenCalledWith(refused);
     expect(dialogRef.close).toHaveBeenCalled();
+  });
+
+  async function sync(items: unknown[]) {
+    secretsManagerService.getSecrets.mockResolvedValue(items as never);
+    synced.next();
+    await settle();
+  }
+
+  /** The question whether to restore, which is answered later. */
+  function slowQuestion() {
+    const closed = new Subject<boolean>();
+    const question = { closed, close: jest.fn(() => closed.complete()) };
+    (TestBed.inject(DialogService).openSimpleDialogRef as jest.Mock).mockReturnValue(question);
+    return { question, answer: () => (closed.next(true), closed.complete()) };
+  }
+
+  it("closes when the secret is gone from the list", async () => {
+    const { dialogRef } = await open({ write: true });
+
+    await sync([]);
+
+    expect(dialogRef.close).toHaveBeenCalled();
+  });
+
+  it("offers no restore anymore when write becomes read", async () => {
+    const { component, element, fixture, dialogRef } = await open({ write: true });
+    const { question } = slowQuestion();
+    const restoring = component.restore({ versionId: "v1" });
+
+    await sync([{ id: "s1", write: false }]);
+    fixture.detectChanges();
+    await restoring;
+
+    expect(question.close).toHaveBeenCalled();
+    expect(controlsOf(element)).not.toContain("restoreThisVersion");
+    expect(dialogRef.close).not.toHaveBeenCalled();
+    expect(secretsManagerService.restoreSecretVersion).not.toHaveBeenCalled();
+    expect(secretsManagerService.getSecretVersions).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores nothing when the yes comes after it was destroyed", async () => {
+    const { component, fixture } = await open({ write: true });
+    const { answer } = slowQuestion();
+    const restoring = component.restore({ versionId: "v1" });
+
+    fixture.destroy();
+    answer();
+    await restoring;
+
+    expect(secretsManagerService.restoreSecretVersion).not.toHaveBeenCalled();
+  });
+
+  it("tells a restore which waits not to send once write is gone", async () => {
+    const { component } = await open({ write: true });
+    const { answer } = slowQuestion();
+    let wanted: () => boolean;
+    let refuse: () => void;
+    secretsManagerService.restoreSecretVersion.mockImplementation(
+      (_, __, stillWanted) =>
+        new Promise((_, reject) => {
+          wanted = stillWanted!;
+          refuse = () => reject(new Error("not wanted"));
+        }),
+    );
+    const restoring = component.restore({ versionId: "v1" });
+    answer();
+    await settle();
+    expect(wanted!()).toBe(true);
+
+    await sync([{ id: "s1", write: false }]);
+
+    expect(wanted!()).toBe(false);
+    refuse!();
+    await restoring;
+    expect(validationService.showError).not.toHaveBeenCalled();
   });
 });

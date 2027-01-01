@@ -84,7 +84,7 @@ export class ProjectsComponent extends SmListComponent<ProjectRow> {
       acceptKey: "delete",
       entries: projects,
     });
-    if (!confirmed) {
+    if (!confirmed || !this.owner.isOpen() || !this.rights().manage) {
       return;
     }
     await this.change(async () => {

@@ -11,6 +11,7 @@ import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.servic
 import { DialogService } from "@bitwarden/components";
 
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { closeSmDialogs, smDialog } from "../shared/sm-dialogs";
 import { SmRights, SmRightsService } from "../shared/sm-rights";
 import { renderTemplateOf } from "../shared/template-stubs";
 import { SecretSyncPromptService } from "../sync/secret-sync-prompt.service";
@@ -30,8 +31,15 @@ describe("secrets manager layout", () => {
   let organizations: BehaviorSubject<unknown[]>;
   let status: BehaviorSubject<AuthenticationStatus>;
 
+  /** One dialog of the Secrets Manager and one of another page. */
+  let ours: { close: jest.Mock };
+  let theirs: { close: jest.Mock };
+
   beforeEach(() => {
+    closeSmDialogs();
     jest.resetAllMocks();
+    ours = smDialog({ close: jest.fn() } as never);
+    theirs = { close: jest.fn() };
     organizations = new BehaviorSubject<unknown[]>([organization()]);
     status = new BehaviorSubject<AuthenticationStatus>(AuthenticationStatus.Unlocked);
   });
@@ -84,7 +92,9 @@ describe("secrets manager layout", () => {
 
     organizations.next([organization({ canAccessSecretsManager: false })]);
 
-    expect(dialogService.closeAll).toHaveBeenCalled();
+    expect(ours.close).toHaveBeenCalled();
+    expect(theirs.close).not.toHaveBeenCalled();
+    expect(dialogService.closeAll).not.toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(["/vault"]);
   });
 
@@ -107,7 +117,8 @@ describe("secrets manager layout", () => {
 
     organizations.next([organization({ isAdmin: false })]);
 
-    expect(dialogService.closeAll).toHaveBeenCalled();
+    expect(ours.close).toHaveBeenCalled();
+    expect(dialogService.closeAll).not.toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(["/sm", "o1", "secrets"]);
     Object.defineProperty(router, "url", { value: "", configurable: true });
   });

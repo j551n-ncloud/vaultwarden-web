@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
-import { firstValueFrom } from "rxjs";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
+import { filter, firstValueFrom, take } from "rxjs";
 
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
@@ -7,7 +8,9 @@ import { DIALOG_DATA, DialogRef, DialogService } from "@bitwarden/components";
 import { PasswordRepromptService } from "@bitwarden/vault";
 
 import { SharedModule } from "../../shared";
+import { dialogOwner, forceClose, smDialog } from "../shared/sm-dialogs";
 import { SmNamesService } from "../shared/sm-names.service";
+import { SmRightsService } from "../shared/sm-rights";
 import { FIELD_KEYS } from "../shared/vault-value";
 import { hasControlCharacters, visibleText } from "../shared/visible-text";
 
@@ -58,7 +61,21 @@ export class SecretSyncDialogComponent {
 
   private readonly confirmed = signal(false);
 
+  private readonly owner = dialogOwner();
+
   constructor() {
+    // It can be open outside of the Secrets Manager, and it shows values
+    inject(SmRightsService)
+      .rights$(this.question.secret.organizationId)
+      .pipe(
+        filter(({ connect }) => !connect),
+        take(1),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => {
+        this.owner.end();
+        forceClose(this.dialogRef);
+      });
     void this.loadName();
   }
 
@@ -70,9 +87,9 @@ export class SecretSyncDialogComponent {
         ? (await this.smNamesService.machineAccounts(organizationId)).get(
             secretChangedByMachineAccountId,
           )
-        : (await this.smNamesService.members(organizationId)).byMemberId.get(
-            secretChangedByOrganizationUserId ?? "",
-          );
+        : (
+            await this.smNamesService.members(organizationId, () => this.owner.isOpen())
+          ).byMemberId.get(secretChangedByOrganizationUserId ?? "");
       this.changedBy.set(name ?? this.i18nService.t("unknown"));
     } catch {
       this.changedBy.set(this.i18nService.t("unknown"));
@@ -86,7 +103,7 @@ export class SecretSyncDialogComponent {
         await this.passwordRepromptService.passwordRepromptCheck(this.question.entry),
       );
     }
-    return this.confirmed();
+    return this.confirmed() && this.owner.isOpen();
   }
 
   protected async toggleValues() {
@@ -97,36 +114,40 @@ export class SecretSyncDialogComponent {
 
   protected async useSecretValue() {
     if (await this.confirmMasterPassword()) {
-      await this.answer(() => this.secretSyncService.useSecretValue(this.question));
+      await this.answer((wanted) => this.secretSyncService.useSecretValue(this.question, wanted));
     }
   }
 
   protected async useVaultValue() {
     if (await this.confirmMasterPassword()) {
-      await this.answer(() => this.secretSyncService.useVaultValue(this.question));
+      await this.answer((wanted) => this.secretSyncService.useVaultValue(this.question, wanted));
     }
   }
 
   protected async keepBoth() {
-    await this.answer(() => this.secretSyncService.keepBoth(this.question));
+    await this.answer((wanted) => this.secretSyncService.keepBoth(this.question, wanted));
   }
 
-  private async answer(action: () => Promise<void>) {
-    if (this.saving()) {
+  private async answer(action: (wanted: () => boolean) => Promise<void>) {
+    if (!this.owner.isOpen() || this.saving()) {
       return;
     }
     this.saving.set(true);
     this.dialogRef.disableClose = true;
     try {
-      await action();
+      await action(() => this.owner.isOpen());
     } catch (error) {
       // Something was changed since the question was asked, so it is asked again with the new values
-      this.validationService.showError(error);
+      if (this.owner.isOpen()) {
+        this.validationService.showError(error);
+      }
     } finally {
       this.dialogRef.disableClose = false;
       this.saving.set(false);
     }
-    await this.dialogRef.close(true);
+    if (this.owner.isOpen()) {
+      await this.dialogRef.close(true);
+    }
   }
 }
 
@@ -135,6 +156,8 @@ export async function openSecretSyncDialog(
   dialogService: DialogService,
   data: SyncQuestion,
 ): Promise<boolean> {
-  const dialogRef = dialogService.open<boolean, SyncQuestion>(SecretSyncDialogComponent, { data });
+  const dialogRef = smDialog(
+    dialogService.open<boolean, SyncQuestion>(SecretSyncDialogComponent, { data }),
+  );
   return (await firstValueFrom(dialogRef.closed, { defaultValue: false })) === true;
 }

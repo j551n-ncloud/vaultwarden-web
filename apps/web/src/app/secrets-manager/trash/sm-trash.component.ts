@@ -58,7 +58,7 @@ export class SmTrashComponent extends SmListComponent<TrashRow> {
       acceptKey: "permanentlyDelete",
       entries: secrets,
     });
-    if (!confirmed) {
+    if (!confirmed || !this.owner.isOpen() || !this.rights().manage) {
       return;
     }
     await this.change(async () => {

@@ -12,12 +12,13 @@ import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authenticatio
 import { getUserId } from "@bitwarden/common/auth/services/account.service";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { getById } from "@bitwarden/common/platform/misc";
-import { DialogService, NavigationModule } from "@bitwarden/components";
+import { NavigationModule } from "@bitwarden/components";
 import { I18nPipe } from "@bitwarden/ui-common";
 
 import { OrgSwitcherComponent } from "../../layouts/org-switcher/org-switcher.component";
 import { WebLayoutModule } from "../../layouts/web-layout.module";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { closeSmDialogs } from "../shared/sm-dialogs";
 import { NO_RIGHTS, SmRightsService } from "../shared/sm-rights";
 import { SecretSyncPromptService } from "../sync/secret-sync-prompt.service";
 
@@ -43,7 +44,6 @@ const ADMIN_PAGES = /^\/sm\/[^/]+\/(machine-accounts|events)($|[/?#])/;
 export class SecretsManagerLayoutComponent {
   private readonly accountService = inject(AccountService);
   private readonly authService = inject(AuthService);
-  private readonly dialogService = inject(DialogService);
   private readonly i18nService = inject(I18nService);
   private readonly organizationService = inject(OrganizationService);
   private readonly secretsManagerService = inject(SecretsManagerService);
@@ -100,8 +100,8 @@ export class SecretsManagerLayoutComponent {
   }
 
   /**
-   * The guards only look when a page is opened, and access can be taken away meanwhile. Open dialogs are closed too,
-   * they can show values.
+   * The guards only look when a page is opened, and access can be taken away meanwhile. Open dialogs of the Secrets
+   * Manager are closed too, they can show values.
    */
   private followAccess() {
     let before: { id: string; admin: boolean } | undefined;
@@ -130,7 +130,7 @@ export class SecretsManagerLayoutComponent {
         // Gone from the list after it was there: removed or revoked
         if (organization == null ? was != null : !organization.canAccessSecretsManager) {
           before = undefined;
-          this.dialogService.closeAll();
+          closeSmDialogs();
           void this.router.navigate(["/vault"]);
           return;
         }
@@ -140,7 +140,7 @@ export class SecretsManagerLayoutComponent {
         before = { id: organizationId, admin: organization.isAdmin };
         if (!organization.isAdmin) {
           if (was?.admin) {
-            this.dialogService.closeAll();
+            closeSmDialogs();
           }
           if (ADMIN_PAGES.test(this.router.url ?? "")) {
             void this.router.navigate(["/sm", organizationId, "secrets"]);

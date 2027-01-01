@@ -24,6 +24,7 @@ import { PasswordRepromptService } from "@bitwarden/vault";
 
 import { SharedModule } from "../../shared";
 import { SmLinkField, SmLinkInput } from "../shared/secrets-manager.models";
+import { dialogOwner, smDialog } from "../shared/sm-dialogs";
 import { FIELD_KEYS, getVaultValue, isReadable } from "../shared/vault-value";
 
 import { isTooLong, linkTo, loadCiphers } from "./vault-entry";
@@ -125,6 +126,8 @@ export class VaultPickerDialogComponent {
     return this.canConnect(cipher) ? "smPickerSharedHint" : "smPickerCopyHint";
   });
 
+  private readonly owner = dialogOwner();
+
   constructor() {
     void this.load();
   }
@@ -150,8 +153,10 @@ export class VaultPickerDialogComponent {
           })),
       );
     } catch (error) {
-      this.validationService.showError(error);
-      await this.dialogRef.close();
+      if (this.owner.isOpen()) {
+        this.validationService.showError(error);
+        await this.dialogRef.close();
+      }
     }
   }
 
@@ -241,4 +246,6 @@ export class VaultPickerDialogComponent {
 
 /** Closes with the chosen values of one entry, or nothing. */
 export const openVaultPickerDialog = (dialogService: DialogService, data: VaultPickerData) =>
-  dialogService.open<PickedField[], VaultPickerData>(VaultPickerDialogComponent, { data });
+  smDialog(
+    dialogService.open<PickedField[], VaultPickerData>(VaultPickerDialogComponent, { data }),
+  );

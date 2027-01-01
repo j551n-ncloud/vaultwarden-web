@@ -16,6 +16,7 @@ import { DialogService, ToastService } from "@bitwarden/components";
 import { SharedModule } from "../../shared";
 import { SmAccessToken, SmMachineAccount } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { askSm, dialogOwner } from "../shared/sm-dialogs";
 
 import { openAccessTokenDialog } from "./access-token-dialog.component";
 
@@ -39,6 +40,7 @@ export class AccessTokensComponent {
   protected readonly failed = signal(false);
 
   private readonly newestRequest = signal<symbol | undefined>(undefined);
+  private readonly owner = dialogOwner();
 
   constructor() {
     effect(() => {
@@ -50,6 +52,9 @@ export class AccessTokensComponent {
   }
 
   protected async load() {
+    if (!this.owner.isOpen()) {
+      return;
+    }
     const request = Symbol();
     this.newestRequest.set(request);
     this.failed.set(false);
@@ -60,6 +65,9 @@ export class AccessTokensComponent {
         this.tokens.set(tokens);
       }
     } catch (error) {
+      if (!this.owner.isOpen()) {
+        return;
+      }
       this.validationService.showError(error);
       if (request === this.newestRequest()) {
         this.tokens.set(undefined);
@@ -80,23 +88,34 @@ export class AccessTokensComponent {
   }
 
   protected async revoke({ id, name }: SmAccessToken) {
-    const confirmed = await this.dialogService.openSimpleDialog({
-      title: { key: "revokeAccessToken" },
-      content: [name, this.i18nService.t("revokeAccessTokenDesc")].join("\n\n"),
-      type: "warning",
-      acceptButtonText: { key: "revokeAccessToken" },
-    });
-    if (!confirmed) {
+    const confirmed = await askSm(
+      this.dialogService,
+      {
+        title: { key: "revokeAccessToken" },
+        content: [name, this.i18nService.t("revokeAccessTokenDesc")].join("\n\n"),
+        type: "warning",
+        acceptButtonText: { key: "revokeAccessToken" },
+      },
+      this.owner,
+    );
+    if (!confirmed || !this.owner.isOpen()) {
       return;
     }
     try {
-      await this.secretsManagerService.revokeAccessToken(this.account(), id);
+      await this.secretsManagerService.revokeAccessToken(this.account(), id, () =>
+        this.owner.isOpen(),
+      );
+      if (!this.owner.isOpen()) {
+        return;
+      }
       this.toastService.showToast({
         variant: "success",
         message: this.i18nService.t("accessTokenRevoked"),
       });
     } catch (error) {
-      this.validationService.showError(error);
+      if (this.owner.isOpen()) {
+        this.validationService.showError(error);
+      }
     }
     await this.load();
   }

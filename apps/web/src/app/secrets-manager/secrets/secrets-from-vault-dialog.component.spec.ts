@@ -32,6 +32,7 @@ describe("secrets from the vault", () => {
   const secretsManagerService = mock<SecretsManagerService>();
   const dialogRef = mock<DialogRef<boolean>>();
   const onCreated = jest.fn();
+  let destroy: () => void;
 
   /** Without the template, only what it would call. */
   async function open({ name = "", note = "" } = {}) {
@@ -62,6 +63,7 @@ describe("secrets from the vault", () => {
     });
     const fixture = TestBed.createComponent(SecretsFromVaultDialogComponent);
     await fixture.whenStable();
+    destroy = () => fixture.destroy();
     return fixture.componentInstance as any;
   }
 
@@ -182,5 +184,15 @@ describe("secrets from the vault", () => {
     await open();
 
     expect(dialogRef.close).toHaveBeenCalledWith();
+  });
+
+  it("creates no further secret once it was closed", async () => {
+    const dialog = await open();
+    secretsManagerService.createSecret.mockImplementation(async () => destroy());
+
+    await dialog.submit();
+
+    expect(secretsManagerService.createSecret).toHaveBeenCalledTimes(1);
+    expect(TestBed.inject(ToastService).showToast).not.toHaveBeenCalled();
   });
 });

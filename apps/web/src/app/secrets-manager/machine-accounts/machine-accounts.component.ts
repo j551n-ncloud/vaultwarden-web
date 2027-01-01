@@ -78,7 +78,7 @@ export class MachineAccountsComponent extends SmListComponent<MachineAccountRow>
       acceptKey: "delete",
       entries: accounts,
     });
-    if (!confirmed) {
+    if (!confirmed || !this.owner.isOpen() || !this.rights().manage) {
       return;
     }
     await this.change(async () => {

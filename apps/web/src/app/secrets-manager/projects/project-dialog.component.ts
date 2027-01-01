@@ -21,6 +21,7 @@ import { notBlank } from "../shared/not-blank";
 import { findParent, isInside, joinName, splitName } from "../shared/project-nesting";
 import { SmMachineAccount, SmProject, SmProjectAccess } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { smDialog } from "../shared/sm-dialogs";
 import { SmNamesService } from "../shared/sm-names.service";
 import { SmRights, SmRightsService } from "../shared/sm-rights";
 
@@ -726,4 +727,4 @@ export class ProjectDialogComponent {
 
 /** Closes with `true` when something was saved. */
 export const openProjectDialog = (dialogService: DialogService, data: ProjectDialogData) =>
-  dialogService.open<boolean, ProjectDialogData>(ProjectDialogComponent, { data });
+  smDialog(dialogService.open<boolean, ProjectDialogData>(ProjectDialogComponent, { data }));

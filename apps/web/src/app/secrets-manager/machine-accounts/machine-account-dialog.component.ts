@@ -27,6 +27,7 @@ import { notBlank } from "../shared/not-blank";
 import { isInside } from "../shared/project-nesting";
 import { SmMachineAccount, SmProject, SmProjectAccess } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { smDialog } from "../shared/sm-dialogs";
 
 import { AccessTokensComponent } from "./access-tokens.component";
 
@@ -189,7 +190,7 @@ export class MachineAccountDialogComponent {
 
   protected readonly submit = async () => {
     this.form.markAllAsTouched();
-    if (this.loading() || this.guard.saving()) {
+    if (this.closed() || this.loading() || this.guard.saving()) {
       return;
     }
     if (this.form.invalid) {
@@ -198,7 +199,14 @@ export class MachineAccountDialogComponent {
     }
     let saved = false;
     await this.guard.save(async () => {
-      saved = await this.save();
+      try {
+        saved = await this.save();
+      } catch (error) {
+        // Nothing to tell anybody once the dialog is gone
+        if (!this.closed()) {
+          throw error;
+        }
+      }
     });
     if (!saved || this.closed()) {
       return;
@@ -251,12 +259,13 @@ export class MachineAccountDialogComponent {
         name,
         this.access(),
         mayChangeVault,
+        () => !this.closed(),
       );
       return true;
     }
     // The name first: when the second request fails, changed rights would stay unnoticed
     if (name !== (this.savedName() ?? "")) {
-      await secretsManagerService.renameMachineAccount(account, name);
+      await secretsManagerService.renameMachineAccount(account, name, () => !this.closed());
       this.savedName.set(name);
     }
     if (!this.closed() && this.hasNewAccess()) {
@@ -266,6 +275,7 @@ export class MachineAccountDialogComponent {
           this.access(),
           mayChangeVault,
           this.accessVersion(),
+          () => !this.closed(),
         ),
       );
       this.accessChanged.set(false);
@@ -279,4 +289,7 @@ export class MachineAccountDialogComponent {
 export const openMachineAccountDialog = (
   dialogService: DialogService,
   data: MachineAccountDialogData,
-) => dialogService.open<boolean, MachineAccountDialogData>(MachineAccountDialogComponent, { data });
+) =>
+  smDialog(
+    dialogService.open<boolean, MachineAccountDialogData>(MachineAccountDialogComponent, { data }),
+  );

@@ -12,6 +12,7 @@ import { guardDialog } from "../shared/dialog-guard";
 import { notBlank } from "../shared/not-blank";
 import { SmProject, SmSecretListItem } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { dialogOwner, smDialog } from "../shared/sm-dialogs";
 
 import { suggestNames } from "./suggested-names";
 import { PickedField } from "./vault-picker-dialog.component";
@@ -79,6 +80,7 @@ export class SecretsFromVaultDialogComponent {
   });
 
   protected readonly guard = guardDialog(() => this.form.dirty);
+  private readonly owner = dialogOwner();
 
   constructor() {
     void this.load();
@@ -89,8 +91,10 @@ export class SecretsFromVaultDialogComponent {
       await this.loadExisting();
       this.loading.set(false);
     } catch (error) {
-      this.validationService.showError(error);
-      await this.dialogRef.close();
+      if (this.owner.isOpen()) {
+        this.validationService.showError(error);
+        await this.dialogRef.close();
+      }
     }
   }
 
@@ -100,18 +104,24 @@ export class SecretsFromVaultDialogComponent {
 
   protected readonly submit = async () => {
     this.form.markAllAsTouched();
-    if (this.loading() || this.guard.saving() || this.form.invalid) {
+    if (!this.owner.isOpen() || this.loading() || this.guard.saving() || this.form.invalid) {
       return;
     }
     await this.guard.save(async () => {
       try {
         await this.createMissing();
       } catch (error) {
+        if (!this.owner.isOpen()) {
+          return;
+        }
         // An answer can get lost after the secret was saved. Then its name is taken now, and the user sees that.
         await this.loadExisting().catch(() => {});
         throw error;
       }
     });
+    if (!this.owner.isOpen()) {
+      return;
+    }
     this.toastService.showToast({
       variant: "success",
       message: this.i18nService.t("smSecretsCreated", this.data.picked.length),
@@ -124,16 +134,17 @@ export class SecretsFromVaultDialogComponent {
     const { organizationId, picked, note, onCreated } = this.data;
     const { names, projectId } = this.form.getRawValue();
     for (const [index, { value, link }] of picked.entries()) {
+      if (!this.owner.isOpen()) {
+        return;
+      }
       if (this.created().has(index)) {
         continue;
       }
-      await this.secretsManagerService.createSecret(organizationId, {
-        name: names[index],
-        value,
-        note,
-        projectId,
-        ...(link && { link }),
-      });
+      await this.secretsManagerService.createSecret(
+        organizationId,
+        { name: names[index], value, note, projectId, ...(link && { link }) },
+        () => this.owner.isOpen(),
+      );
       this.created.update((created) => new Set([...created, index]));
       this.form.controls.names.at(index).disable({ emitEvent: false });
       // All of them belong into the same project
@@ -147,12 +158,15 @@ export class SecretsFromVaultDialogComponent {
 export async function createSecretsFromVault(
   dialogService: DialogService,
   data: SecretsFromVaultData,
+  opened?: (ref: DialogRef<boolean>) => void,
 ): Promise<boolean> {
   let created = false;
-  const dialog: DialogRef<boolean> = dialogService.open<boolean, DialogData>(
-    SecretsFromVaultDialogComponent,
-    { data: { ...data, onCreated: () => (created = true) } },
+  const dialog: DialogRef<boolean> = smDialog(
+    dialogService.open<boolean, DialogData>(SecretsFromVaultDialogComponent, {
+      data: { ...data, onCreated: () => (created = true) },
+    }),
   );
+  opened?.(dialog);
   await firstValueFrom(dialog.closed);
   return created;
 }

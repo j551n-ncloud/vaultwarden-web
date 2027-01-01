@@ -322,4 +322,26 @@ describe("what a member sees", () => {
       expect(router.createUrlTree).toHaveBeenCalledWith(["/sm", "o1", "secrets"]);
     }
   });
+
+  it.each([
+    ["write is taken away", [secret("s1"), secret("s2", { write: true })], [["s2"]]],
+    ["all write is taken away", [secret("s1"), secret("s2")], []],
+  ])("deletes only what still can be after the yes, when %s", async (_, later, sent) => {
+    const before = [secret("s1", { write: true }), secret("s2", { write: true })];
+    secretsManagerService.getSecrets.mockResolvedValue(before);
+    secretsManagerService.getProjects.mockResolvedValue([project("p1", true)]);
+    const page = await render(SecretsComponent);
+    const answer = new Subject<boolean>();
+    (TestBed.inject(DialogService).open as jest.Mock).mockReturnValue({ closed: answer });
+    const deleting = page.component.delete(before);
+
+    secretsManagerService.getSecrets.mockResolvedValue(later);
+    changes.next();
+    await page.settle();
+    answer.next(true);
+    answer.complete();
+    await deleting;
+
+    expect(secretsManagerService.deleteSecrets.mock.calls.map(([ids]) => ids)).toEqual(sent);
+  });
 });

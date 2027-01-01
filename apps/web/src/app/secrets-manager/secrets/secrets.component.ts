@@ -184,11 +184,18 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
       acceptKey: "delete",
       entries: secrets,
     });
-    if (!confirmed) {
+    if (!confirmed || !this.owner.isOpen()) {
+      return;
+    }
+    // The question may have been open for long: only what can still be changed
+    const ids = this.rows()
+      .filter((row) => this.rights().mayWrite(row) && secrets.some(({ id }) => id === row.id))
+      .map(({ id }) => id);
+    if (ids.length === 0) {
       return;
     }
     await this.change(async () => {
-      await this.secretsManagerService.deleteSecrets(secrets.map(({ id }) => id));
+      await this.secretsManagerService.deleteSecrets(ids);
       this.showSuccess(one ? "softDeleteSuccessToast" : "softDeletesSuccessToast");
     });
   }

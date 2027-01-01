@@ -187,7 +187,10 @@ export class SecretSyncService {
   }
 
   /** The entry gets the value of the secret, like when the user edits it. */
-  async useSecretValue({ userId, secret, entry }: SyncQuestion): Promise<void> {
+  async useSecretValue(
+    { userId, secret, entry }: SyncQuestion,
+    stillWanted?: () => boolean,
+  ): Promise<void> {
     const stored = await this.cipherService.get(entry.id, userId);
     // Not the shared view, which every other page shows too
     const edited = stored && (await this.cipherService.decrypt(stored, userId));
@@ -200,8 +203,16 @@ export class SecretSyncService {
     // A private key can be written in another format there, then the secret gets the same text
     const written = getVaultValue(edited, secret.link);
     await this.checkUnchanged(secret, entry);
+    if (stillWanted?.() === false) {
+      return;
+    }
     const saved = await this.cipherService.updateWithServer(edited, userId);
-    await this.save(secret, linkTo(secret.link, saved), written === secret.value ? null : written);
+    await this.save(
+      secret,
+      linkTo(secret.link, saved),
+      written === secret.value ? null : written,
+      stillWanted,
+    );
   }
 
   private async putIntoEntry(entry: CipherView, link: SmSecretLink, value: string) {
@@ -234,23 +245,32 @@ export class SecretSyncService {
   }
 
   /** The value which the secret has now becomes a version. */
-  async useVaultValue({ secret, entry, vaultValue }: SyncQuestion): Promise<void> {
+  async useVaultValue(
+    { secret, entry, vaultValue }: SyncQuestion,
+    stillWanted?: () => boolean,
+  ): Promise<void> {
     if (vaultValue != null && isTooLong(vaultValue)) {
       throw new Error(this.i18nService.t("smValueTooLong"));
     }
-    await this.save(secret, linkTo(secret.link, entry), vaultValue);
+    await this.save(secret, linkTo(secret.link, entry), vaultValue, stillWanted);
   }
 
   /** Until one of them gets a new value again. */
-  async keepBoth({ secret, entry }: SyncQuestion): Promise<void> {
-    await this.save(secret, linkTo(secret.link, entry, true));
+  async keepBoth({ secret, entry }: SyncQuestion, stillWanted?: () => boolean): Promise<void> {
+    await this.save(secret, linkTo(secret.link, entry, true), undefined, stillWanted);
   }
 
-  private async save(secret: SmSecret, link: SmLinkInput, value?: string | null) {
-    await this.secretsManagerService.updateSecret(secret, {
-      link,
-      ...(value != null && { value }),
-    });
+  private async save(
+    secret: SmSecret,
+    link: SmLinkInput,
+    value?: string | null,
+    stillWanted?: () => boolean,
+  ) {
+    await this.secretsManagerService.updateSecret(
+      secret,
+      { link, ...(value != null && { value }) },
+      stillWanted,
+    );
     this.changedSubject.next();
   }
 }
