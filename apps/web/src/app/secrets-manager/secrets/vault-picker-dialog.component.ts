@@ -247,5 +247,6 @@ export class VaultPickerDialogComponent {
 /** Closes with the chosen values of one entry, or nothing. */
 export const openVaultPickerDialog = (dialogService: DialogService, data: VaultPickerData) =>
   smDialog(
+    data.organizationId,
     dialogService.open<PickedField[], VaultPickerData>(VaultPickerDialogComponent, { data }),
   );

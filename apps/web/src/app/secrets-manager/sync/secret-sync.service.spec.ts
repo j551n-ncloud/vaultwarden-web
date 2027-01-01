@@ -210,6 +210,42 @@ describe("SecretSyncService", () => {
     expect(JSON.stringify(logService.error.mock.calls)).not.toContain("new value");
   });
 
+  describe("a request which fails", () => {
+    const cutOff = [
+      "Failed to fetch",
+      "NetworkError when attempting to fetch resource.",
+      "Load failed",
+    ];
+    const others = [new TypeError("x is undefined"), new Error("Failed to fetch")];
+    const places = {
+      secret: (error: Error) => {
+        given([secretWith("old")], [entryWith("new")]);
+        secretsManagerService.getSecret.mockRejectedValue(error);
+      },
+      organization: (error: Error) => secretsManagerService.getSecrets.mockRejectedValue(error),
+    };
+
+    it.each(cutOff)("is not an error when it was cut off: %s", async (message) => {
+      for (const fail of Object.values(places)) {
+        fail(new TypeError(message));
+        await service.sync();
+      }
+
+      expect(logService.info).toHaveBeenCalledTimes(2);
+      expect(logService.error).not.toHaveBeenCalled();
+    });
+
+    it.each(others)("stays an error otherwise: %s", async (error) => {
+      for (const fail of Object.values(places)) {
+        fail(error);
+        await service.sync();
+      }
+
+      expect(logService.error).toHaveBeenCalledTimes(2);
+      expect(logService.info).not.toHaveBeenCalled();
+    });
+  });
+
   it("finds a custom field by its name", async () => {
     const link = { field: "custom" as const, fieldName: "token" };
     const secret = secretWith("same", link);

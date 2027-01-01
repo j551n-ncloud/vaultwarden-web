@@ -193,6 +193,30 @@ describe("SecretsManagerService", () => {
     });
   });
 
+  it("names those who are removed, and sends no empty arrays", async () => {
+    apiService.send.mockResolvedValue({ accessVersion: "2" });
+
+    await service.setPeopleAccess("p1", [], "1", undefined, [
+      { type: "member", id: "u", expectedName: "ann@example.com" },
+      { type: "group", id: "g", expectedName: "Devs" },
+    ]);
+    await service.setPeopleAccess("p1", [], "2", undefined, []);
+
+    const none = {
+      userGrantedPolicyRequests: [] as unknown[],
+      groupGrantedPolicyRequests: [] as unknown[],
+    };
+    expect(apiService.send.mock.calls.map(([, , body]) => body)).toEqual([
+      {
+        ...none,
+        userRemovedPolicyRequests: [{ grantedId: "u", expectedName: "ann@example.com" }],
+        groupRemovedPolicyRequests: [{ grantedId: "g", expectedName: "Devs" }],
+        lastKnownAccessVersion: "1",
+      },
+      { ...none, lastKnownAccessVersion: "2" },
+    ]);
+  });
+
   it.each([
     [
       "the access of members",

@@ -31,14 +31,18 @@ describe("secrets manager layout", () => {
   let organizations: BehaviorSubject<unknown[]>;
   let status: BehaviorSubject<AuthenticationStatus>;
 
-  /** One dialog of the Secrets Manager and one of another page. */
+  /** One dialog of the Secrets Manager, one of another organization there, and one of another page. */
   let ours: { close: jest.Mock };
+  let elsewhere: { close: jest.Mock };
   let theirs: { close: jest.Mock };
 
   beforeEach(() => {
     closeSmDialogs();
     jest.resetAllMocks();
-    ours = smDialog({ close: jest.fn() } as never);
+    ours = { close: jest.fn() };
+    elsewhere = { close: jest.fn() };
+    smDialog("o1", ours as never);
+    smDialog("o2", elsewhere as never);
     theirs = { close: jest.fn() };
     organizations = new BehaviorSubject<unknown[]>([organization()]);
     status = new BehaviorSubject<AuthenticationStatus>(AuthenticationStatus.Unlocked);
@@ -94,6 +98,7 @@ describe("secrets manager layout", () => {
 
     expect(ours.close).toHaveBeenCalled();
     expect(theirs.close).not.toHaveBeenCalled();
+    expect(elsewhere.close).not.toHaveBeenCalled();
     expect(dialogService.closeAll).not.toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(["/vault"]);
   });
@@ -118,6 +123,7 @@ describe("secrets manager layout", () => {
     organizations.next([organization({ isAdmin: false })]);
 
     expect(ours.close).toHaveBeenCalled();
+    expect(elsewhere.close).not.toHaveBeenCalled();
     expect(dialogService.closeAll).not.toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(["/sm", "o1", "secrets"]);
     Object.defineProperty(router, "url", { value: "", configurable: true });

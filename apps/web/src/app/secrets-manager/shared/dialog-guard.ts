@@ -12,11 +12,11 @@ export interface DialogGuard {
 }
 
 /**
- * For a dialog with something to save: asks before unsaved changes get lost. Call it in the constructor.
+ * For a dialog with something to save in this organization: asks before unsaved changes get lost. Call it in the constructor.
  *
  * The dialog closes with `true` when something was saved, then nothing is asked.
  */
-export function guardDialog(hasChanges: () => boolean): DialogGuard {
+export function guardDialog(organizationId: string, hasChanges: () => boolean): DialogGuard {
   const dialogRef = inject<DialogRef<boolean>>(DialogRef);
   const dialogService = inject(DialogService);
   const cdkDialog = inject(Dialog);
@@ -34,6 +34,7 @@ export function guardDialog(hasChanges: () => boolean): DialogGuard {
     asking = true;
     try {
       return await askSm(
+        organizationId,
         dialogService,
         {
           title: { key: "discardEditsTitle" },

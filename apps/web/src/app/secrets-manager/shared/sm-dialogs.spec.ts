@@ -20,7 +20,7 @@ describe("dialogs of the Secrets Manager", () => {
   it("closes its own ones without asking, and no others", () => {
     const ours = dialog();
     const other = dialog();
-    smDialog(ours);
+    smDialog("o1", ours);
 
     closeSmDialogs();
 
@@ -30,9 +30,25 @@ describe("dialogs of the Secrets Manager", () => {
     expect(other.close).not.toHaveBeenCalled();
   });
 
+  it("closes only those of the organization which is named", () => {
+    const [first, second] = [dialog(), dialog()];
+    smDialog("o1", first);
+    smDialog("o2", second);
+
+    closeSmDialogs("o1");
+
+    expect(first.close).toHaveBeenCalled();
+    expect(second.close).not.toHaveBeenCalled();
+    expect(second.closePredicate).toBeDefined();
+
+    closeSmDialogs("o2");
+
+    expect(second.close).toHaveBeenCalled();
+  });
+
   it("forgets those which were closed", () => {
     const ours = dialog();
-    smDialog(ours);
+    smDialog("o1", ours);
     ours.closed.next(true);
 
     closeSmDialogs();
@@ -43,7 +59,7 @@ describe("dialogs of the Secrets Manager", () => {
   it("closes a question too, which then counts as no", async () => {
     const question = dialog();
     const dialogService = { openSimpleDialogRef: () => question } as unknown as DialogService;
-    const answer = askSm(dialogService, { title: "t", content: "c", type: "warning" });
+    const answer = askSm("o1", dialogService, { title: "t", content: "c", type: "warning" });
 
     closeSmDialogs();
 

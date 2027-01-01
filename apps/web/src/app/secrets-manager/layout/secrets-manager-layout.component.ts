@@ -130,7 +130,7 @@ export class SecretsManagerLayoutComponent {
         // Gone from the list after it was there: removed or revoked
         if (organization == null ? was != null : !organization.canAccessSecretsManager) {
           before = undefined;
-          closeSmDialogs();
+          closeSmDialogs(organizationId);
           void this.router.navigate(["/vault"]);
           return;
         }
@@ -140,7 +140,7 @@ export class SecretsManagerLayoutComponent {
         before = { id: organizationId, admin: organization.isAdmin };
         if (!organization.isAdmin) {
           if (was?.admin) {
-            closeSmDialogs();
+            closeSmDialogs(organizationId);
           }
           if (ADMIN_PAGES.test(this.router.url ?? "")) {
             void this.router.navigate(["/sm", organizationId, "secrets"]);

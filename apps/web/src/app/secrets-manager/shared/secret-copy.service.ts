@@ -25,6 +25,8 @@ export class SecretCopyService {
 
   /** Call it directly in the click, before any waiting. `null` is a text which can't be decrypted. */
   async copy(
+    /** Of what is copied. */
+    organizationId: string,
     text: Promise<string | null>,
     label: Label = "value",
     /** The dialog it was copied from. Nothing is copied or asked for it once it is gone. */
@@ -46,6 +48,7 @@ export class SecretCopyService {
       let done: boolean;
       if (isSuspicious(content)) {
         const confirmed = await askSm(
+          organizationId,
           this.dialogService,
           {
             title: { key: "smControlCharactersTitle" },

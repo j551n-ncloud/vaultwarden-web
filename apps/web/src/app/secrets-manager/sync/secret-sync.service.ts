@@ -59,6 +59,10 @@ const linkTo = (link: SmSecretLink, entry: CipherView, keptDifferent = false): S
 /** Somebody else, or another tab, was faster. The next time there is another state to look at. */
 const isConflict = (error: unknown) => error instanceof ErrorResponse && error.statusCode === 409;
 
+/** The request was cut off by the network, or by the page going away. */
+const isCutOff = (error: unknown) =>
+  error instanceof TypeError && /Failed to fetch|NetworkError|Load failed/i.test(error.message);
+
 /**
  * Brings connected secrets and their vault entries together. This happens in the browser, since the server can't read
  * any of the values.
@@ -98,7 +102,7 @@ export class SecretSyncService {
         } catch (error) {
           // The other organizations don't depend on it
           result.complete = false;
-          this.logService.error("Can't sync the connected secrets of an organization", error);
+          this.logFailure("Can't sync the connected secrets of an organization", error);
         }
       }
     }
@@ -144,9 +148,18 @@ export class SecretSyncService {
         await this.syncSecret(organizationId, item, entry, userId, result);
       } catch (error) {
         if (!isConflict(error)) {
-          this.logService.error(`Can't sync the connected secret ${id}`, error);
+          this.logFailure(`Can't sync the connected secret ${id}`, error);
         }
       }
+    }
+  }
+
+  /** Nothing is broken by a request which was cut off, and the next sync tries again. */
+  private logFailure(message: string, error: unknown) {
+    if (isCutOff(error)) {
+      this.logService.info(message, error);
+    } else {
+      this.logService.error(message, error);
     }
   }
 

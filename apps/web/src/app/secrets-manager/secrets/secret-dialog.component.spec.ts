@@ -109,7 +109,7 @@ describe("secret dialog", () => {
         },
         { provide: CipherService, useValue: { cipherViews$: () => of([cipher]) } },
         { provide: DialogService, useValue: mock<DialogService>() },
-        { provide: I18nService, useValue: { t: (key: string) => key } },
+        { provide: I18nService, useValue: { t: jest.fn((key: string) => key) } },
         { provide: SecretCopyService, useValue: mock<SecretCopyService>() },
         { provide: ToastService, useValue: mock<ToastService>() },
         { provide: ValidationService, useValue: mock<ValidationService>() },
@@ -466,12 +466,95 @@ describe("secret dialog", () => {
       expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
     });
 
-    it("closes a new secret when its project can't be written anymore", async () => {
-      await openAsMember(null as never, [apps, other], "p1");
+    const warehouse = { id: "p4", name: "Web", originalName: "Web", write: true } as SmProject;
 
-      await sync([], [{ ...apps, write: false }, other]);
+    it.each([
+      [[other], "p3"],
+      [[other, warehouse], null],
+    ])(
+      "keeps a new secret and what was typed when its project is lowered, with %j left",
+      async (left, selected) => {
+        const dialog = await openAsMember(null as never, [apps, ...left], "p1");
+        dialog.form.controls.name.setValue("NAME");
+        dialog.form.controls.value.setValue("typed");
+
+        await sync([], [{ ...apps, write: false }, ...left]);
+
+        expect(closed()).not.toHaveBeenCalled();
+        expect(dialog.form.getRawValue()).toMatchObject({
+          name: "NAME",
+          value: "typed",
+          projectId: selected,
+        });
+        expect(dialog.projectNotice()).toBe("smNewSecretProjectDropped");
+        expect(TestBed.inject(I18nService).t).toHaveBeenCalledWith(
+          "smNewSecretProjectDropped",
+          "Apps",
+        );
+        await dialog.submit();
+        // Without a project there is nothing to save
+        expect(secretsManagerService.createSecret).toHaveBeenCalledTimes(selected ? 1 : 0);
+      },
+    );
+
+    it("closes a new secret when no project can be written anymore", async () => {
+      await openAsMember(null as never, [apps], "p1");
+
+      await sync([], [{ ...apps, write: false }]);
 
       expect(closed()).toHaveBeenCalled();
+    });
+
+    it("puts the chosen project back and says so when it is lowered", async () => {
+      const dialog = await openAsMember();
+      dialog.form.controls.value.setValue("typed");
+      dialog.form.controls.projectId.setValue("p3");
+
+      await sync([item()], [apps, { ...other, write: false }]);
+
+      expect(closed()).not.toHaveBeenCalled();
+      expect(dialog.form.getRawValue()).toMatchObject({ value: "typed", projectId: "p1" });
+      expect(dialog.projectNotice()).toBe("smProjectChoiceDropped");
+      expect(TestBed.inject(I18nService).t).toHaveBeenCalledWith("smProjectChoiceDropped", "Other");
+      expect(TestBed.inject(ToastService).showToast).not.toHaveBeenCalled();
+
+      dialog.form.controls.projectId.setValue("p1");
+      expect(dialog.projectNotice()).toBeNull();
+    });
+
+    it("says nothing when the chosen project stays writable", async () => {
+      const dialog = await openAsMember();
+      dialog.form.controls.projectId.setValue("p3");
+
+      await sync([item()]);
+
+      expect(dialog.form.controls.projectId.value).toBe("p3");
+      expect(dialog.projectNotice()).toBeNull();
+    });
+
+    it("does not say saved when the project is lowered while a move waits", async () => {
+      const dialog = await openAsMember();
+      let refuse: () => void;
+      let wanted: () => boolean;
+      secretsManagerService.updateSecret.mockImplementation(
+        (_, __, stillWanted) =>
+          new Promise((_, reject) => {
+            wanted = stillWanted!;
+            refuse = () => reject(new Error("not wanted"));
+          }),
+      );
+      dialog.form.controls.projectId.setValue("p3");
+      const saving = dialog.submit();
+      expect(wanted!()).toBe(true);
+
+      await sync([item()], [apps, { ...other, write: false }]);
+
+      expect(wanted!()).toBe(false);
+      refuse!();
+      await saving;
+      expect(TestBed.inject(ToastService).showToast).not.toHaveBeenCalled();
+      expect(closed()).not.toHaveBeenCalled();
+      expect(dialog.projectNotice()).toBe("smProjectChoiceDropped");
     });
 
     it("keeps a new secret whose project can still be written", async () => {
@@ -483,15 +566,33 @@ describe("secret dialog", () => {
       expect(dialog.projects()).toEqual([apps]);
     });
 
-    it("closes with the error when the rights can't be read", async () => {
+    it.each([new Error("offline"), new ErrorResponse(null, 500), new ErrorResponse(null, 429)])(
+      "stays with what was typed when the rights can't be read (%s), and asks again",
+      async (failed) => {
+        const dialog = await openAsMember();
+        dialog.form.controls.value.setValue("typed");
+        secretsManagerService.getSecrets.mockRejectedValueOnce(failed);
+
+        changes.next();
+        await settle();
+
+        expect(closed()).not.toHaveBeenCalled();
+        expect(dialog.form.getRawValue().value).toBe("typed");
+        expect(TestBed.inject(ValidationService).showError).not.toHaveBeenCalled();
+
+        await sync([]);
+
+        expect(closed()).toHaveBeenCalled();
+      },
+    );
+
+    it("closes when the reread says not found", async () => {
       await openAsMember();
-      const failed = new Error("offline");
-      secretsManagerService.getSecrets.mockRejectedValue(failed);
+      secretsManagerService.getSecrets.mockRejectedValue(new ErrorResponse(null, 404));
 
       changes.next();
       await settle();
 
-      expect(TestBed.inject(ValidationService).showError).toHaveBeenCalledWith(failed);
       expect(closed()).toHaveBeenCalled();
     });
 

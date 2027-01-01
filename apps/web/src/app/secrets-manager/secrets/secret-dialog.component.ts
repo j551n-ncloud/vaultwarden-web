@@ -14,6 +14,7 @@ import { FormBuilder, Validators } from "@angular/forms";
 import { firstValueFrom, from, switchMap } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
@@ -94,6 +95,8 @@ export class SecretDialogComponent {
   protected readonly rights = signal(NO_RIGHTS);
   /** Write was taken away while the dialog was open. */
   protected readonly lowered = signal(false);
+  /** Says that the chosen project can't be written anymore, and another one is selected now. */
+  protected readonly projectNotice = signal<string | null>(null);
   private readonly owner = dialogOwner();
   private readonly loaded: Promise<void>;
   /**
@@ -116,7 +119,7 @@ export class SecretDialogComponent {
     note: "",
   });
 
-  protected readonly guard = guardDialog(() => this.form.dirty);
+  protected readonly guard = guardDialog(this.data.organizationId, () => this.form.dirty);
 
   private readonly value = toSignal(this.form.controls.value.valueChanges, { initialValue: "" });
   /** Of the value as it is in the field, also before it is saved. */
@@ -179,6 +182,10 @@ export class SecretDialogComponent {
 
   constructor() {
     afterNextRender(() => this.autosize.set(true));
+    // The notice is about the last choice, not about the next one
+    this.form.controls.projectId.valueChanges
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => this.projectNotice.set(null));
     // The field only sees what is typed into it, and its height depends on whether the text is masked
     afterRenderEffect(() => {
       this.loading();
@@ -293,8 +300,10 @@ export class SecretDialogComponent {
           secrets.find(({ id }) => id === secretId),
         );
     } catch (error) {
-      // What can't be checked is not shown any longer
-      return () => this.leave(error);
+      // Only "not found" says that something is gone. Otherwise the next sync asks again, and the server checks
+      // every write anyway
+      const gone = error instanceof ErrorResponse && error.statusCode === 404;
+      return gone ? () => this.leave() : () => {};
     }
   }
 
@@ -303,19 +312,27 @@ export class SecretDialogComponent {
       this.leave();
       return;
     }
+    const before = this.projects();
     const offered = this.offer(rights, projects);
     const { projectId } = this.form.controls;
-    const isOffered = offered.some(({ id }) => id === projectId.value);
+    const chosen = projectId.value;
+    const isOffered = offered.some(({ id }) => id === chosen);
+    const dropped = before.find(({ id }) => id === chosen)?.name ?? "";
     const secret = this.secret();
-    if (!secret || !item) {
-      if (projectId.value == null ? offered.length === 0 : !isOffered) {
+    if (!this.data.secretId) {
+      if (offered.length === 0) {
         this.leave();
+      } else if (chosen != null && !isOffered) {
+        projectId.setValue(offered.length === 1 ? offered[0].id : null);
+        this.projectNotice.set(this.i18nService.t("smNewSecretProjectDropped", dropped));
       }
-    } else if (!this.readOnly()) {
+    } else if (secret && item && !this.readOnly()) {
+      const own = secret.project?.id ?? null;
       if (!rights.mayWrite(item)) {
         this.turnReadOnly(secret, item);
-      } else if (!isOffered) {
-        projectId.setValue(secret.project?.id ?? null);
+      } else if (!isOffered && chosen !== own) {
+        projectId.setValue(own);
+        this.projectNotice.set(this.i18nService.t("smProjectChoiceDropped", dropped));
       }
     }
   }
@@ -327,6 +344,7 @@ export class SecretDialogComponent {
     this.picked.set(undefined);
     this.disconnected.set(false);
     this.requireNothing();
+    this.projectNotice.set(null);
     this.form.reset({
       name: secret.originalName ?? "",
       value: secret.value ?? "",
@@ -336,16 +354,12 @@ export class SecretDialogComponent {
     this.lowered.set(true);
   }
 
-  private leave(error?: unknown) {
+  private leave() {
     this.owner.end();
-    if (error === undefined) {
-      this.toastService.showToast({
-        variant: "warning",
-        message: this.i18nService.t("smDialogAccessLost"),
-      });
-    } else {
-      this.validationService.showError(error);
-    }
+    this.toastService.showToast({
+      variant: "warning",
+      message: this.i18nService.t("smDialogAccessLost"),
+    });
     forceClose(this.dialogRef);
   }
 
@@ -429,6 +443,7 @@ export class SecretDialogComponent {
 
   protected async generate() {
     const dialog = smDialog(
+      this.data.organizationId,
       WebVaultGeneratorDialogComponent.open(this.dialogService, { data: { type: "password" } }),
     );
     this.owner.own(dialog);
@@ -447,6 +462,7 @@ export class SecretDialogComponent {
     const secret = this.secret();
     const isDamaged = value === "" && secret != null && secret.value == null;
     await this.secretCopyService.copy(
+      this.data.organizationId,
       Promise.resolve(isDamaged ? null : value),
       "value",
       this.owner,
@@ -465,18 +481,25 @@ export class SecretDialogComponent {
       return;
     }
     const secret = this.secret();
-    const wanted = () => this.owner.isOpen() && !this.readOnly();
+    // Also not into a project which was taken away after the button was pressed
+    let target: string | null | undefined;
+    const wanted = () =>
+      this.owner.isOpen() &&
+      !this.readOnly() &&
+      (target == null || this.projects().some(({ id }) => id === target));
     let saved = false;
     await this.guard.save(async () => {
       try {
         if (secret) {
           const changes = this.changes(secret);
+          target = changes.projectId;
           if (Object.keys(changes).length > 0) {
             await this.secretsManagerService.updateSecret(secret, changes, wanted);
           }
         } else {
           const input = this.form.getRawValue();
           const link = this.newPick()?.link;
+          target = input.projectId;
           await this.secretsManagerService.createSecret(
             this.data.organizationId,
             {
@@ -540,4 +563,7 @@ export class SecretDialogComponent {
 
 /** Closes with `true` when something was saved. */
 export const openSecretDialog = (dialogService: DialogService, data: SecretDialogData) =>
-  smDialog(dialogService.open<boolean, SecretDialogData>(SecretDialogComponent, { data }));
+  smDialog(
+    data.organizationId,
+    dialogService.open<boolean, SecretDialogData>(SecretDialogComponent, { data }),
+  );

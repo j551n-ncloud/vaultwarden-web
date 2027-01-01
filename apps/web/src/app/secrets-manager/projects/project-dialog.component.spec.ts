@@ -666,6 +666,100 @@ describe("project dialog", () => {
       expect(smNamesService.people.mock.calls.map(([, groups]) => groups)).toEqual([withGroups]);
     });
 
+    /** Both have access already. */
+    const withBoth = () =>
+      secretsManagerService.getPeopleAccess.mockResolvedValue({
+        access: [
+          { type: "group", id: "g", write: true },
+          { type: "member", id: "u", write: false },
+        ],
+        version: "v1",
+      });
+    const removed = (call = 0) => secretsManagerService.setPeopleAccess.mock.calls[call][4];
+
+    it("names those who were removed here, with the names which were shown", async () => {
+      withBoth();
+      const dialog = await open({ project: old() });
+      dialog.people().remove("g");
+      dialog.people().remove("u");
+
+      await dialog.submit();
+
+      expect(saved()[0][1]).toEqual([]);
+      expect(removed()).toEqual([
+        { type: "group", id: "g", expectedName: "Devs" },
+        { type: "member", id: "u", expectedName: "ann@example.com" },
+      ]);
+    });
+
+    it("keeps the name of a removed one which was shown, also when it is read again", async () => {
+      withBoth();
+      const dialog = await open({ project: old() });
+      dialog.people().remove("g");
+      smNamesService.people.mockResolvedValue(names("Ann", "Everybody"));
+
+      await dialog.submit();
+
+      expect(removed()).toEqual([{ type: "group", id: "g", expectedName: "Devs" }]);
+    });
+
+    it.each(["nothing removed", "added and removed again", "removed and added again", "unknown"])(
+      "names nobody: %s",
+      async (how) => {
+        withBoth();
+        if (how === "unknown") {
+          smNamesService.people.mockResolvedValue({ ...names(), expected: new Map() });
+        }
+        if (how === "added and removed again") {
+          secretsManagerService.getPeopleAccess.mockResolvedValue({ access: [], version: "v1" });
+        }
+        const dialog = await open({ project: old() });
+        if (how === "nothing removed") {
+          dialog.people().setWrite("u", true);
+        } else if (how === "added and removed again") {
+          dialog.people().add([{ id: "g" }], true);
+          dialog.people().remove("g");
+        } else {
+          dialog.people().remove("g");
+          if (how === "removed and added again") {
+            dialog.people().add([{ id: "g" }], true);
+          }
+        }
+
+        await dialog.submit();
+
+        expect(removed()).toEqual([]);
+      },
+    );
+
+    it("compares with what was sent, when the dialog stayed open after a save", async () => {
+      withBoth();
+      const dialog = await open({ project: old() });
+      secretsManagerService.renameProject.mockRejectedValue(new Error("no"));
+      dialog.form.controls.name.setValue("web");
+      dialog.people().setWrite("u", true);
+      dialog.people().remove("g");
+
+      await dialog.submit();
+
+      expect(dialog.notice()).toBe("smAccessSavedNotRenamed");
+      secretsManagerService.getPeopleAccess.mockResolvedValue({
+        access: [{ type: "member", id: "u", write: true }],
+        version: "v2",
+      });
+      dialog.people().setWrite("u", false);
+      dialog.people().add([{ id: "g" }], true);
+
+      await dialog.submit();
+
+      // Changed and added compared with the first save, and nobody removed twice
+      expect(saved()[1][1]).toEqual([
+        { type: "member", id: "u", write: false, expectedName: "ann@example.com" },
+        { type: "group", id: "g", write: true, expectedName: "Devs" },
+      ]);
+      expect(removed(1)).toEqual([]);
+    });
+
     it("sends nothing when nothing was changed", async () => {
       const dialog = await open({ project: old() });
 

@@ -31,20 +31,66 @@ describe("copying from a dialog", () => {
     });
   });
 
-  it("copies nothing which arrives after the dialog was closed", async () => {
+  /** A clipboard which takes a promise, as the browsers do it. Returns what was written into it. */
+  function clipboard() {
+    const written: Blob[] = [];
+    (globalThis as any).ClipboardItem = class {
+      constructor(private readonly items: Record<string, Promise<Blob>>) {}
+      getType(type: string) {
+        return this.items[type];
+      }
+    };
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        write: async ([item]: any[]) => {
+          written.push(await item.getType("text/plain"));
+        },
+      },
+    });
+    return written;
+  }
+
+  afterEach(() => {
+    delete (globalThis as any).ClipboardItem;
+    delete (navigator as any).clipboard;
+  });
+
+  function copySlowly() {
     let arrive: (text: string) => void;
     const copying = TestBed.inject(SecretCopyService).copy(
+      "o1",
       new Promise((resolve) => (arrive = resolve)),
       "value",
       owner,
     );
+    return { copying, arrive: (text: string) => arrive(text) };
+  }
 
-    open = false;
-    arrive!("value");
+  it("puts what arrives into the clipboard while the dialog is open", async () => {
+    const written = clipboard();
+    const { copying, arrive } = copySlowly();
+
+    arrive("value");
     await copying;
 
-    expect(platformUtilsService.copyToClipboard).not.toHaveBeenCalled();
+    expect(written).toHaveLength(1);
   });
+
+  it.each([true, false])(
+    "copies nothing which arrives after the dialog was closed, with a clipboard for promises %s",
+    async (takesPromises) => {
+      const written = takesPromises ? clipboard() : [];
+      const { copying, arrive } = copySlowly();
+
+      open = false;
+      arrive("value");
+      await copying;
+
+      expect(written).toEqual([]);
+      expect(platformUtilsService.copyToClipboard).not.toHaveBeenCalled();
+    },
+  );
 
   it("copies nothing on a yes which comes after the dialog was closed", async () => {
     dialogService.openSimpleDialogRef.mockImplementation(() => {
@@ -52,7 +98,7 @@ describe("copying from a dialog", () => {
       return { closed: of(true) } as never;
     });
 
-    await TestBed.inject(SecretCopyService).copy(Promise.resolve("a\u0007"), "value", owner);
+    await TestBed.inject(SecretCopyService).copy("o1", Promise.resolve("a\u0007"), "value", owner);
 
     expect(dialogService.openSimpleDialogRef).toHaveBeenCalled();
     expect(platformUtilsService.copyToClipboard).not.toHaveBeenCalled();

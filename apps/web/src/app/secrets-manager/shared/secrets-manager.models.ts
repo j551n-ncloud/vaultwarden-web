@@ -117,6 +117,13 @@ export interface SmPersonAccess {
   expectedName?: string;
 }
 
+/** A member or group who loses access, with the name which was shown. */
+export interface SmPersonRemoval {
+  type: SmPersonAccess["type"];
+  id: string;
+  expectedName: string;
+}
+
 export interface SmPeopleAccessList {
   access: SmPersonAccess[];
   /** Changes with the access, for noticing that somebody else changed it. */

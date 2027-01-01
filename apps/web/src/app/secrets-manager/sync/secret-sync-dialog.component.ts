@@ -157,6 +157,7 @@ export async function openSecretSyncDialog(
   data: SyncQuestion,
 ): Promise<boolean> {
   const dialogRef = smDialog(
+    data.secret.organizationId,
     dialogService.open<boolean, SyncQuestion>(SecretSyncDialogComponent, { data }),
   );
   return (await firstValueFrom(dialogRef.closed, { defaultValue: false })) === true;

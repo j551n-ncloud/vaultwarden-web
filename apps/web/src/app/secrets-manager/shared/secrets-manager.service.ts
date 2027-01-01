@@ -37,6 +37,7 @@ import {
   SmMachineAccount,
   SmPeopleAccessList,
   SmPersonAccess,
+  SmPersonRemoval,
   SmProject,
   SmProjectAccess,
   SmProjectAccessList,
@@ -191,7 +192,13 @@ export class SecretsManagerService {
     access: SmPersonAccess[],
     lastKnownAccessVersion?: string,
     stillWanted?: StillWanted,
+    removed: SmPersonRemoval[] = [],
   ): Promise<string> {
+    const removals = (type: SmPersonAccess["type"]) =>
+      removed
+        .filter((item) => item.type === type)
+        .map(({ id, expectedName }) => ({ grantedId: id, expectedName }));
+    const [users, groups] = [removals("member"), removals("group")];
     const requests = (type: SmPersonAccess["type"]) =>
       access
         .filter((item) => item.type === type)
@@ -207,6 +214,8 @@ export class SecretsManagerService {
       {
         userGrantedPolicyRequests: requests("member"),
         groupGrantedPolicyRequests: requests("group"),
+        ...(users.length > 0 && { userRemovedPolicyRequests: users }),
+        ...(groups.length > 0 && { groupRemovedPolicyRequests: groups }),
         ...(lastKnownAccessVersion !== undefined && { lastKnownAccessVersion }),
       },
       true,

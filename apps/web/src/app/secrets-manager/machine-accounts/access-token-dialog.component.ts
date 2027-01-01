@@ -65,7 +65,12 @@ export class AccessTokenDialogComponent {
   };
 
   protected async copy(token: string) {
-    await this.secretCopyService.copy(Promise.resolve(token), "accessToken", this.owner);
+    await this.secretCopyService.copy(
+      this.account.organizationId,
+      Promise.resolve(token),
+      "accessToken",
+      this.owner,
+    );
   }
 
   /** `bitDialogClose` does nothing while `disableClose` is set. */
@@ -90,4 +95,7 @@ export class AccessTokenDialogComponent {
 }
 
 export const openAccessTokenDialog = (dialogService: DialogService, data: SmMachineAccount) =>
-  smDialog(dialogService.open<void, SmMachineAccount>(AccessTokenDialogComponent, { data }));
+  smDialog(
+    data.organizationId,
+    dialogService.open<void, SmMachineAccount>(AccessTokenDialogComponent, { data }),
+  );

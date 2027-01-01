@@ -162,6 +162,7 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
 
   protected async copyValue(secret: SecretRow) {
     await this.secretCopyService.copy(
+      secret.organizationId,
       this.secretsManagerService
         .getSecret(secret.organizationId, secret.id)
         .then(({ value }) => value),
@@ -169,7 +170,11 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
   }
 
   protected async copyName(secret: SecretRow) {
-    await this.secretCopyService.copy(Promise.resolve(secret.originalName), "name");
+    await this.secretCopyService.copy(
+      secret.organizationId,
+      Promise.resolve(secret.originalName),
+      "name",
+    );
   }
 
   protected async delete(chosen: SecretRow[]) {

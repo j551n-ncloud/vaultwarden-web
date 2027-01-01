@@ -5,7 +5,7 @@ import { ErrorResponse } from "@bitwarden/common/models/response/error.response"
 // eslint-disable-next-line no-restricted-imports
 import { SelectItemView } from "@bitwarden/components/src/multi-select/models/select-item-view";
 
-import { SmPersonAccess } from "../shared/secrets-manager.models";
+import { SmPersonAccess, SmPersonRemoval } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { SmNamesService } from "../shared/sm-names.service";
 
@@ -31,6 +31,8 @@ export class ProjectAccess {
   private version: string | undefined;
   /** The list of the server, for telling what was changed here. */
   private saved: SmPersonAccess[] = [];
+  /** The name which was shown for each one who was removed here, by id. */
+  private readonly removed = new Map<string, string>();
 
   readonly rows = computed(() =>
     this.access().map((item) => ({ ...item, name: namesOf(this.names(), item.type).get(item.id) })),
@@ -97,6 +99,10 @@ export class ProjectAccess {
   }
 
   remove(id: string) {
+    const name = this.names().expected.get(id);
+    if (name !== undefined) {
+      this.removed.set(id, name);
+    }
     this.change((access) => access.filter((item) => item.id !== id));
   }
 
@@ -145,12 +151,14 @@ export class ProjectAccess {
     if (this.projectId == null) {
       await this.readNewProject(projectId);
     }
+    const sent = this.access();
     try {
       this.version = await this.secretsManagerService.setPeopleAccess(
         projectId,
         this.withExpectedNames(),
         this.version,
         () => !this.closed(),
+        this.removals(),
       );
     } catch (error) {
       const conflict = error instanceof ErrorResponse && error.statusCode === 409;
@@ -161,8 +169,20 @@ export class ProjectAccess {
       await this.showConflict();
       return false;
     }
+    // The dialog can stay open, then the next save compares with this
+    this.saved = sent;
+    this.removed.clear();
     this.changed.set(false);
     return true;
+  }
+
+  /** Those who lose their access with this save, with the name which was shown. Without a known name, not named. */
+  private removals(): SmPersonRemoval[] {
+    const kept = new Set(this.access().map(({ id }) => id));
+    return this.saved.flatMap(({ type, id }) => {
+      const expectedName = this.removed.get(id);
+      return kept.has(id) || expectedName === undefined ? [] : [{ type, id, expectedName }];
+    });
   }
 
   /** With the name which was shown for each one who gets something new. */
@@ -227,6 +247,7 @@ export class ProjectAccess {
     this.names.set(names);
     this.access.set(list.access);
     this.saved = list.access;
+    this.removed.clear();
     this.version = list.version;
     this.changed.set(false);
     this.notice.set("smPeopleAccessChanged");

@@ -124,10 +124,10 @@ describe("earlier values of a secret, for a member", () => {
     await settle();
   }
 
-  /** The question whether to restore, which is answered later. */
-  function slowQuestion() {
+  /** The question whether to restore, which is answered later. With `deaf`, closing it does not stop the answer. */
+  function slowQuestion(deaf = false) {
     const closed = new Subject<boolean>();
-    const question = { closed, close: jest.fn(() => closed.complete()) };
+    const question = { closed, close: jest.fn(() => (deaf ? undefined : closed.complete())) };
     (TestBed.inject(DialogService).openSimpleDialogRef as jest.Mock).mockReturnValue(question);
     return { question, answer: () => (closed.next(true), closed.complete()) };
   }
@@ -156,9 +156,54 @@ describe("earlier values of a secret, for a member", () => {
     expect(secretsManagerService.getSecretVersions).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a question which only reads when write becomes read", async () => {
+    const { component } = await open({ write: true });
+    const question = { closed: new Subject<boolean>(), close: jest.fn() };
+    (TestBed.inject(SecretCopyService).copy as jest.Mock).mockImplementation(
+      async (_organization, _text, _label, owner) => {
+        owner.own(question);
+      },
+    );
+    await component.copy({ type: "version", value: "old" });
+
+    await sync([{ id: "s1", write: false }]);
+
+    expect(question.close).not.toHaveBeenCalled();
+
+    await sync([]);
+
+    expect(question.close).toHaveBeenCalled();
+  });
+
+  it.each([new Error("offline"), new ErrorResponse(null, 500), new ErrorResponse(null, 429)])(
+    "stays when the rights can't be read (%s)",
+    async (failed) => {
+      const { dialogRef, component } = await open({ write: true });
+      secretsManagerService.getSecrets.mockRejectedValue(failed);
+
+      synced.next();
+      await settle();
+
+      expect(dialogRef.close).not.toHaveBeenCalled();
+      expect(component.rows()).toHaveLength(2);
+      expect(validationService.showError).not.toHaveBeenCalled();
+    },
+  );
+
+  it("closes when the reread says not found", async () => {
+    const { dialogRef } = await open({ write: true });
+    secretsManagerService.getSecrets.mockRejectedValue(new ErrorResponse(null, 404));
+
+    synced.next();
+    await settle();
+
+    expect(dialogRef.close).toHaveBeenCalled();
+  });
+
   it("restores nothing when the yes comes after it was destroyed", async () => {
     const { component, fixture } = await open({ write: true });
-    const { answer } = slowQuestion();
+    // Otherwise the yes never arrives, and the check after it is not tried
+    const { answer } = slowQuestion(true);
     const restoring = component.restore({ versionId: "v1" });
 
     fixture.destroy();

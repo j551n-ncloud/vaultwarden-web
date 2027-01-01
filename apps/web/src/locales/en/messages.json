@@ -22487,5 +22487,23 @@
   },
   "smNowReadOnly": {
     "message": "You can only read this secret now. Unsaved changes are discarded."
+  },
+  "smProjectChoiceDropped": {
+    "message": "You can no longer change secrets in the project $PROJECT$. The project of this secret was not changed. Nothing is saved yet.",
+    "placeholders": {
+      "project": {
+        "content": "$1",
+        "example": "Apps"
+      }
+    }
+  },
+  "smNewSecretProjectDropped": {
+    "message": "You can no longer add secrets to the project $PROJECT$. Check the selected project before you save.",
+    "placeholders": {
+      "project": {
+        "content": "$1",
+        "example": "Apps"
+      }
+    }
   }
 }

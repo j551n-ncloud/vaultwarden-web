@@ -89,6 +89,7 @@ export class AccessTokensComponent {
 
   protected async revoke({ id, name }: SmAccessToken) {
     const confirmed = await askSm(
+      this.account().organizationId,
       this.dialogService,
       {
         title: { key: "revokeAccessToken" },

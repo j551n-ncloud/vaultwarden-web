@@ -61,6 +61,8 @@ export async function confirmFor(
   data: ConfirmDialogData,
 ): Promise<boolean> {
   const dialogRef: DialogRef<boolean> = smDialog(
+    // All entries are of the same organization
+    data.entries[0].organizationId,
     dialogService.open<boolean>(ConfirmDialogComponent, { data }),
   );
   return (await firstValueFrom(dialogRef.closed)) === true;

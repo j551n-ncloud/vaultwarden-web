@@ -177,6 +177,7 @@ export class ProjectDialogComponent {
   });
 
   protected readonly guard = guardDialog(
+    this.data.organizationId,
     () => this.form.dirty || this.people()?.changed() === true,
   );
 
@@ -727,4 +728,7 @@ export class ProjectDialogComponent {
 
 /** Closes with `true` when something was saved. */
 export const openProjectDialog = (dialogService: DialogService, data: ProjectDialogData) =>
-  smDialog(dialogService.open<boolean, ProjectDialogData>(ProjectDialogComponent, { data }));
+  smDialog(
+    data.organizationId,
+    dialogService.open<boolean, ProjectDialogData>(ProjectDialogComponent, { data }),
+  );

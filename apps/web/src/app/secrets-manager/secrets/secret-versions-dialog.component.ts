@@ -3,6 +3,7 @@ import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { from, switchMap } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
@@ -59,6 +60,8 @@ export class SecretVersionsDialogComponent {
   private readonly passwordGiven = signal(false);
 
   private readonly owner = dialogOwner();
+  /** The questions about a change. Those which only read stay when write is taken away. */
+  private readonly writing = dialogOwner();
   private readonly loaded: Promise<void>;
 
   constructor() {
@@ -94,26 +97,25 @@ export class SecretVersionsDialogComponent {
       return () => {
         const current = this.current();
         if (current && this.mayWrite() && !rights.mayWrite(item)) {
-          this.owner.closeOwn();
+          this.writing.closeOwn();
           this.current.set({ ...current, write: item.write, connected: item.connected });
         }
       };
     } catch (error) {
-      // What can't be checked is not shown any longer
-      return () => this.leave(error);
+      // Only "not found" says that something is gone. Otherwise the next sync asks again, and the server checks
+      // every write anyway
+      const gone = error instanceof ErrorResponse && error.statusCode === 404;
+      return gone ? () => this.leave() : () => {};
     }
   }
 
-  private leave(error?: unknown) {
+  private leave() {
     this.owner.end();
-    if (error === undefined) {
-      this.toastService.showToast({
-        variant: "warning",
-        message: this.i18nService.t("smDialogAccessLost"),
-      });
-    } else {
-      this.validationService.showError(error);
-    }
+    this.writing.end();
+    this.toastService.showToast({
+      variant: "warning",
+      message: this.i18nService.t("smDialogAccessLost"),
+    });
     forceClose(this.dialogRef);
   }
 
@@ -211,7 +213,12 @@ export class SecretVersionsDialogComponent {
 
   protected async copy(row: HistoryRow) {
     if (row.type !== "vault" || this.passwordGiven() || (await this.mayUse(row))) {
-      await this.secretCopyService.copy(Promise.resolve(row.value), "value", this.owner);
+      await this.secretCopyService.copy(
+        this.secret.organizationId,
+        Promise.resolve(row.value),
+        "value",
+        this.owner,
+      );
     }
   }
 
@@ -243,6 +250,7 @@ export class SecretVersionsDialogComponent {
       return;
     }
     const confirmed = await askSm(
+      this.secret.organizationId,
       this.dialogService,
       {
         title: { key: "restoreVersionConfirmTitle" },
@@ -250,7 +258,7 @@ export class SecretVersionsDialogComponent {
         type: "warning",
         acceptButtonText: { key: "restore" },
       },
-      this.owner,
+      this.writing,
     );
     if (confirmed) {
       await this.save("secretVersionRestored", (wanted) =>
@@ -287,4 +295,7 @@ export class SecretVersionsDialogComponent {
 
 /** Closes with `true` when the value was changed. */
 export const openSecretVersionsDialog = (dialogService: DialogService, data: SmSecretListItem) =>
-  smDialog(dialogService.open<boolean, SmSecretListItem>(SecretVersionsDialogComponent, { data }));
+  smDialog(
+    data.organizationId,
+    dialogService.open<boolean, SmSecretListItem>(SecretVersionsDialogComponent, { data }),
+  );

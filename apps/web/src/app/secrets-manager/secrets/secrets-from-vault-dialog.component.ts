@@ -79,7 +79,7 @@ export class SecretsFromVaultDialogComponent {
     );
   });
 
-  protected readonly guard = guardDialog(() => this.form.dirty);
+  protected readonly guard = guardDialog(this.data.organizationId, () => this.form.dirty);
   private readonly owner = dialogOwner();
 
   constructor() {
@@ -162,6 +162,7 @@ export async function createSecretsFromVault(
 ): Promise<boolean> {
   let created = false;
   const dialog: DialogRef<boolean> = smDialog(
+    data.organizationId,
     dialogService.open<boolean, DialogData>(SecretsFromVaultDialogComponent, {
       data: { ...data, onCreated: () => (created = true) },
     }),

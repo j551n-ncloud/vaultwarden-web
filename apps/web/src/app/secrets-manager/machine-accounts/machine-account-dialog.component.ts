@@ -90,6 +90,7 @@ export class MachineAccountDialogComponent {
   private readonly accessVersion = signal("");
 
   protected readonly guard = guardDialog(
+    this.data.organizationId,
     () => this.form.getRawValue().name !== (this.savedName() ?? "") || this.hasNewAccess(),
   );
 
@@ -291,5 +292,6 @@ export const openMachineAccountDialog = (
   data: MachineAccountDialogData,
 ) =>
   smDialog(
+    data.organizationId,
     dialogService.open<boolean, MachineAccountDialogData>(MachineAccountDialogComponent, { data }),
   );
