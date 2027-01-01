@@ -22512,6 +22512,10 @@
   "smOffText": {
     "message": "Switch it on to store secrets for machines. Only an Owner can do this."
   },
+  "smOffMark": {
+    "message": "off",
+    "description": "Behind an organization in a list: its Secrets Manager is off"
+  },
   "smSwitchOn": {
     "message": "Switch on Secrets Manager"
   },
@@ -22522,7 +22526,7 @@
     "message": "Switch off Secrets Manager?"
   },
   "smSwitchOffText": {
-    "message": "The machine accounts of this organization can no longer read any secret. Nothing is deleted. You can switch it on again."
+    "message": "The machine accounts of this organization can no longer read any secret. Nothing is deleted. You can switch it on again. When you switch it on again, the same access tokens work again."
   },
   "smSwitchOffAccept": {
     "message": "Switch off"

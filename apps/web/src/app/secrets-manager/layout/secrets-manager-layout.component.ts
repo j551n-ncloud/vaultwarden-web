@@ -6,6 +6,7 @@ import { combineLatest, distinctUntilChanged, map, of, switchMap } from "rxjs";
 import { SecretsManagerLogo } from "@bitwarden/assets/svg";
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { OrganizationUserType } from "@bitwarden/common/admin-console/enums";
+import { Organization } from "@bitwarden/common/admin-console/models/domain/organization";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
 import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
@@ -64,6 +65,9 @@ export class SecretsManagerLayoutComponent {
   protected readonly logo = SecretsManagerLogo;
   protected readonly hasSmPage = hasSmPage;
   protected readonly isSmOffForOwner = isSmOffForOwner;
+  /** Tells an Owner in the switcher which organizations have it off. */
+  protected readonly offMark = (organization: Organization) =>
+    isSmOffForOwner(organization) ? this.i18nService.t("smOffMark") : undefined;
 
   private readonly organizationId$ = inject(ActivatedRoute).params.pipe(
     map(({ organizationId }) => organizationId as string),

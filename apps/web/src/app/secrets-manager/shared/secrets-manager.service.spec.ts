@@ -102,6 +102,21 @@ describe("SecretsManagerService", () => {
     expect(syncService.fullSync).toHaveBeenCalledTimes(2);
   });
 
+  it("syncs after switching on, also for an organization which is off until then", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send.mockResolvedValue({ enabled: true });
+    organizations = [{ id: "o1", useSecretsManager: false }];
+    syncService.fullSync.mockImplementation(async () => {
+      organizations = [{ id: "o1", useSecretsManager: true }];
+      return true;
+    });
+
+    await service.setEnabled("o1", true);
+
+    expect(apiService.send).toHaveBeenCalledTimes(1);
+    expect(syncService.fullSync).toHaveBeenCalledWith(true);
+  });
+
   it("sends nothing for an organization which is off, as another one was just chosen", async () => {
     apiService.getActiveBearerToken.mockResolvedValue("token");
     organizations = [

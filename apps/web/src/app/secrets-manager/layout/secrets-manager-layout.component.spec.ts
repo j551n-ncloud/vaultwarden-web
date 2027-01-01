@@ -12,6 +12,7 @@ import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.servic
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { DialogService, ToastService } from "@bitwarden/components";
 
+import * as messages from "../../../locales/en/messages.json";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { closeSmDialogs, smDialog } from "../shared/sm-dialogs";
 import { SmRights, SmRightsService } from "../shared/sm-rights";
@@ -34,6 +35,9 @@ describe("secrets manager layout", () => {
   let secretsManagerService: MockProxy<SecretsManagerService>;
   let organizations: BehaviorSubject<unknown[]>;
   let status: BehaviorSubject<AuthenticationStatus>;
+  let params: BehaviorSubject<{ organizationId: string }>;
+  let component: SecretsManagerLayoutComponent;
+  let page: HTMLElement;
 
   /** One dialog of the Secrets Manager, one of another organization there, and one of another page. */
   let ours: { close: jest.Mock };
@@ -50,6 +54,7 @@ describe("secrets manager layout", () => {
     theirs = { close: jest.fn() };
     organizations = new BehaviorSubject<unknown[]>([organization()]);
     status = new BehaviorSubject<AuthenticationStatus>(AuthenticationStatus.Unlocked);
+    params = new BehaviorSubject({ organizationId: "o1" });
   });
 
   async function open(admin: boolean, writable?: boolean) {
@@ -64,7 +69,7 @@ describe("secrets manager layout", () => {
         { provide: DialogService, useValue: dialogService },
         { provide: ToastService, useValue: toastService },
         { provide: ValidationService, useValue: mock<ValidationService>() },
-        { provide: ActivatedRoute, useValue: { params: of({ organizationId: "o1" }) } },
+        { provide: ActivatedRoute, useValue: { params } },
         { provide: I18nService, useValue: { t: (key: string) => key } },
         { provide: OrganizationService, useValue: { organizations$: () => organizations } },
         { provide: Router, useValue: router },
@@ -81,6 +86,8 @@ describe("secrets manager layout", () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const element: HTMLElement = fixture.nativeElement;
+    component = fixture.componentInstance;
+    page = element;
     return () =>
       Array.from(element.querySelectorAll("bit-nav-item, bit-nav-group")).map((item) =>
         item.getAttribute("route"),
@@ -180,5 +187,57 @@ describe("secrets manager layout", () => {
     expect(ours.close).toHaveBeenCalled();
     expect(router.navigate).not.toHaveBeenCalled();
     expect(routes()).toBeDefined();
+  });
+
+  const owner = {
+    type: OrganizationUserType.Owner,
+    enabled: true,
+    useSecretsManager: true,
+  };
+
+  it("offers an Owner their own organizations which are off, marked, and asks nothing of them", async () => {
+    const dark = organization({ ...off, id: "o2" });
+    const darker = organization({ ...off, id: "o3" });
+    const foreign = organization({ ...off, id: "o4", type: OrganizationUserType.Admin });
+    organizations.next([organization(owner), dark, darker, foreign]);
+    await open(true);
+    const layout = component as any;
+
+    expect([dark, darker, foreign].map(layout.hasSmPage)).toEqual([true, true, false]);
+    expect([organization(owner), dark, darker].map(layout.offMark)).toEqual([
+      undefined,
+      "smOffMark",
+      "smOffMark",
+    ]);
+    for (const organizationId of ["o2", "o3"]) {
+      params.next({ organizationId });
+      TestBed.tick();
+      expect(page.querySelector("app-sm-off")).not.toBeNull();
+      expect(page.querySelector("router-outlet")).toBeNull();
+    }
+    expect(secretsManagerService.projects$.mock.calls).toEqual([["o1"]]);
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it("asks before switching off, and the Owner lands on the off page", async () => {
+    organizations.next([organization(owner)]);
+    dialogService.openSimpleDialogRef.mockReturnValue({ closed: of(true) } as never);
+    await open(true);
+    secretsManagerService.setEnabled.mockImplementation(async () =>
+      organizations.next([organization(off)]),
+    );
+
+    await (component as any).switchOff("o1");
+    TestBed.tick();
+
+    expect(dialogService.openSimpleDialogRef.mock.calls[0][0]).toMatchObject({
+      content: { key: "smSwitchOffText" },
+    });
+    expect(secretsManagerService.setEnabled).toHaveBeenCalledWith("o1", false);
+    expect(router.navigate.mock.calls).toEqual([[["/sm", "o1"]]]);
+    expect(page.querySelector("app-sm-off")).not.toBeNull();
+    expect(messages.smSwitchOffText.message).toContain(
+      "When you switch it on again, the same access tokens work again.",
+    );
   });
 });
