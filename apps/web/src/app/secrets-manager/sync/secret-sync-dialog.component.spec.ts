@@ -58,6 +58,14 @@ describe("sync question", () => {
     return TestBed.createComponent(SecretSyncDialogComponent);
   }
 
+  it("shows the values with what can't be seen written out", () => {
+    const dialog = open().componentInstance as any;
+    dialog.question.secret.value = "a\u{e0041}";
+    dialog.valuesShown.set(true);
+
+    expect(dialog.values()[0].text).toBe("a⟨U+E0041⟩");
+  });
+
   it("closes when the right to connect is taken away", () => {
     open();
     expect(dialogRef.close).not.toHaveBeenCalled();

@@ -12,7 +12,7 @@ import { dialogOwner, forceClose, smDialog } from "../shared/sm-dialogs";
 import { SmNamesService } from "../shared/sm-names.service";
 import { SmRightsService } from "../shared/sm-rights";
 import { FIELD_KEYS } from "../shared/vault-value";
-import { hasControlCharacters, visibleText } from "../shared/visible-text";
+import { hasControlCharacters, visibleText, visibleValue } from "../shared/visible-text";
 
 import { SecretSyncService, SyncQuestion } from "./secret-sync.service";
 
@@ -55,7 +55,7 @@ export class SecretSyncDialogComponent {
       { labelKey: "smValueInVault", value: this.question.vaultValue ?? "" },
     ].map(({ labelKey, value }) => ({
       labelKey,
-      text: value === "" || this.valuesShown() ? value : "••••••••",
+      text: value === "" ? "" : this.valuesShown() ? visibleValue(value) : "••••••••",
     })),
   );
 

@@ -25,7 +25,7 @@ export class SmNamesService {
     const names = data.map(({ id, userId, name, email }) => ({
       id,
       userId,
-      name: visibleText(name || email),
+      name: memberName(name, email),
     }));
     return {
       byMemberId: new Map(names.map(({ id, name }) => [id, name])),
@@ -44,9 +44,7 @@ export class SmNamesService {
       withGroups ? this.secretsManagerService.getGroups(organizationId, stillWanted) : [],
     ]);
     return {
-      members: new Map(
-        data.map(({ id, name, email }) => [id, visibleText(name ? `${name} (${email})` : email)]),
-      ),
+      members: new Map(data.map(({ id, name, email }) => [id, memberName(name, email)])),
       groups: new Map(groups.map(({ id, name }) => [id, visibleText(name)])),
       expected: new Map([
         ...data.map(({ id, email }): [string, string] => [id, email]),
@@ -72,6 +70,10 @@ export class SmNamesService {
     return toNames([...secrets, ...trash]);
   }
 }
+
+/** Members choose their name themselves, so the email says who it is. */
+const memberName = (name: string | undefined, email: string) =>
+  visibleText(name ? `${name} (${email})` : email);
 
 const toNames = (entries: { id: string; name: string }[]) =>
   new Map(entries.map(({ id, name }) => [id, name]));

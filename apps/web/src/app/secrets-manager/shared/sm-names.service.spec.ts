@@ -31,6 +31,20 @@ describe("SmNamesService", () => {
     ]);
   });
 
+  it("shows members with their email, since they choose their name themselves", async () => {
+    organizationUserApiService.getAllMiniUserDetails.mockResolvedValue({
+      data: [
+        { id: "m1", userId: "u1", name: "Ann\u2800", email: "eve@example.com" },
+        { id: "m2", userId: "u2", name: "", email: "ben@example.com" },
+      ],
+    } as never);
+
+    const { byMemberId, byUserId } = await service.members("o1");
+
+    expect(byUserId.get("u1")).toBe("Ann⟨U+2800⟩ (eve@example.com)");
+    expect(byMemberId.get("m2")).toBe("ben@example.com");
+  });
+
   it("makes no request about groups while they are off", async () => {
     secretsManagerService.getMembers.mockResolvedValue([]);
 

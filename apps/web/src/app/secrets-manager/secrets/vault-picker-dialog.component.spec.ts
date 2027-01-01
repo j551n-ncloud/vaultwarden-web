@@ -7,8 +7,9 @@ import { AccountService } from "@bitwarden/common/auth/abstractions/account.serv
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
-import { CipherType } from "@bitwarden/common/vault/enums";
+import { CipherType, FieldType } from "@bitwarden/common/vault/enums";
 import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
+import { FieldView } from "@bitwarden/common/vault/models/view/field.view";
 import { LoginView } from "@bitwarden/common/vault/models/view/login.view";
 import { DIALOG_DATA, DialogRef, ToastService } from "@bitwarden/components";
 import { PasswordRepromptService } from "@bitwarden/vault";
@@ -45,6 +46,7 @@ describe("vault picker", () => {
     });
     TestBed.overrideComponent(VaultPickerDialogComponent, { set: { template: "", imports: [] } });
     const dialog = TestBed.createComponent(VaultPickerDialogComponent).componentInstance as any;
+    await new Promise((resolve) => setTimeout(resolve));
     dialog.chosen.set(cipher);
     await dialog.pick(dialog.fields()[0]);
     return dialog;
@@ -63,5 +65,25 @@ describe("vault picker", () => {
     const [[[picked]]] = dialogRef.close.mock.calls as any;
     expect(picked.value).toBe("secret");
     expect(picked.link != null).toBe(linked);
+  });
+
+  it("writes out what can't be seen in the names of entries and fields", async () => {
+    const cipher = entry("o1");
+    cipher.name = "Deploy\u200b key";
+    cipher.login.username = "ann\u200f";
+    cipher.login.password = undefined;
+    cipher.fields = [
+      Object.assign(new FieldView(), { name: "to\u2800ken", value: "v", type: FieldType.Text }),
+    ];
+
+    const dialog = await choose(cipher);
+
+    expect(dialog.chosenName()).toBe("Deploy⟨U+200B⟩ key");
+    expect(dialog.shown()[0].name).toBe("Deploy⟨U+200B⟩ key");
+    expect(dialog.shown()[0].shownDetail).toBe("ann⟨U+200F⟩");
+    const picked = dialog.fields()[1];
+    expect(picked.label).toBe("to⟨U+2800⟩ken");
+    // What is saved stays as it is
+    expect(picked.fieldName).toBe("to\u2800ken");
   });
 });

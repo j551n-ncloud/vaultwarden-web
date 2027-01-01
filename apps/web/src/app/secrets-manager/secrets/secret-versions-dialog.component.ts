@@ -19,11 +19,17 @@ import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { askSm, dialogOwner, forceClose, smDialog } from "../shared/sm-dialogs";
 import { SmNamesService } from "../shared/sm-names.service";
 import { NO_RIGHTS, SmRightsService } from "../shared/sm-rights";
+import { visibleValue } from "../shared/visible-text";
 
 import { SecretHistoryRow, secretHistory } from "./secret-history";
 import { isTooLong, linkTo, loadCiphers, newerVaultValue } from "./vault-entry";
 
-type HistoryRow = SecretHistoryRow & { setBy: string; shown: boolean };
+type HistoryRow = SecretHistoryRow & {
+  setBy: string;
+  shown: boolean;
+  /** With what can't be seen written out. Copying and using take the value itself. */
+  shownValue: string;
+};
 
 @Component({
   selector: "app-sm-secret-versions-dialog",
@@ -185,6 +191,7 @@ export class SecretVersionsDialogComponent {
           ...row,
           setBy: setBy(row),
           shown: false,
+          shownValue: visibleValue(row.value ?? ""),
         })),
       );
     } catch (error) {
