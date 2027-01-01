@@ -51,7 +51,7 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
 
   private readonly router = inject(Router);
   /** The project page which was left, so that it is said once. */
-  private leftProject: string | undefined;
+  private readonly leftProject = signal<string | undefined>(undefined);
 
   protected readonly emptyIcon = NoResults;
   protected readonly project = signal<SmProject | undefined>(undefined);
@@ -140,10 +140,10 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
   }
 
   private async leaveProject(organizationId: string, projectId: string) {
-    if (this.leftProject === projectId) {
+    if (this.leftProject() === projectId) {
       return;
     }
-    this.leftProject = projectId;
+    this.leftProject.set(projectId);
     this.project.set(undefined);
     this.toastService.showToast({
       variant: "warning",

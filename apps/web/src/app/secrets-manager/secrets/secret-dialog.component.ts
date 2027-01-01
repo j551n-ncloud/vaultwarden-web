@@ -190,7 +190,7 @@ export class SecretDialogComponent {
     // The notice is about the last choice, not about the next one
     this.form.controls.projectId.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
       this.projectNotice.set(null);
-      this.moveDropped = false;
+      this.moveDropped.set(false);
     });
     // The field only sees what is typed into it, and its height depends on whether the text is masked
     afterRenderEffect(() => {
@@ -356,7 +356,7 @@ export class SecretDialogComponent {
         this.turnReadOnly(secret, item);
       } else if (!isOffered && chosen !== own) {
         projectId.setValue(own);
-        this.moveDropped = true;
+        this.moveDropped.set(true);
         this.projectNotice.set(this.i18nService.t("smProjectChoiceDropped", dropped));
       }
     }
@@ -526,7 +526,7 @@ export class SecretDialogComponent {
           if (Object.keys(changes).length > 0) {
             await this.secretsManagerService.updateSecret(secret, changes, wanted);
           } else {
-            nothing = this.moveDropped;
+            nothing = this.moveDropped();
           }
         } else {
           const input = this.form.getRawValue();
