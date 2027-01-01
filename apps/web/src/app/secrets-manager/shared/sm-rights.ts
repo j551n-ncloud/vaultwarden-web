@@ -81,22 +81,27 @@ export class SmRightsService {
     );
   }
 
+  /** Whether the organization switched the Secrets Manager off. */
+  off$(organizationId: string): Observable<boolean> {
+    return this.accountService.activeAccount$.pipe(
+      getUserId,
+      switchMap((userId) => this.organizationService.organizations$(userId)),
+      getById(organizationId),
+      map((organization) => organization?.useSecretsManager === false),
+      distinctUntilChanged(),
+    );
+  }
+
   /**
    * Emits when what the user may see could have changed: other rights, or a sync. The server asks for a sync when the
    * access to projects changes, which the organization itself doesn't show.
    */
   changes$(organizationId: string): Observable<void> {
     // Nothing is loaded again for an organization which switched the Secrets Manager off
-    const off$ = this.accountService.activeAccount$.pipe(
-      getUserId,
-      switchMap((userId) => this.organizationService.organizations$(userId)),
-      getById(organizationId),
-      map((organization) => organization?.useSecretsManager === false),
-    );
     return combineLatest([
       this.rights$(organizationId),
       this.syncService.activeUserLastSync$(),
-      off$,
+      this.off$(organizationId),
     ]).pipe(
       filter(([, , off]) => !off),
       distinctUntilChanged(

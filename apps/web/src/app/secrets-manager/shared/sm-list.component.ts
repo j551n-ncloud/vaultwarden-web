@@ -18,6 +18,7 @@ import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.servic
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { DialogService, TableDataSource, ToastService } from "@bitwarden/components";
 
+import { SmSwitchedOffError } from "./secrets-manager.service";
 import { dialogOwner } from "./sm-dialogs";
 import { NO_RIGHTS, SmRightsService } from "./sm-rights";
 
@@ -77,6 +78,10 @@ export abstract class SmListComponent<T extends Row> implements OnInit {
             switchMap(() =>
               defer(() => this.load(params)).pipe(
                 catchError((error: unknown) => {
+                  // The organization which was just chosen has it off, and the page goes away
+                  if (error instanceof SmSwitchedOffError) {
+                    return EMPTY;
+                  }
                   this.validationService.showError(error);
                   this.state.set("failed");
                   this.setRows([]);

@@ -22,7 +22,7 @@ import {
   SmSecretLink,
   SmSecretListItem,
 } from "../shared/secrets-manager.models";
-import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { SecretsManagerService, SmSwitchedOffError } from "../shared/secrets-manager.service";
 import { rightsOf } from "../shared/sm-rights";
 import { getVaultValue, hasVaultPlace, isReadable, setVaultValue } from "../shared/vault-value";
 
@@ -102,6 +102,9 @@ export class SecretSyncService {
         } catch (error) {
           // The other organizations don't depend on it
           result.complete = false;
+          if (error instanceof SmSwitchedOffError) {
+            continue;
+          }
           this.logFailure("Can't sync the connected secrets of an organization", error);
         }
       }
@@ -151,14 +154,14 @@ export class SecretSyncService {
       try {
         await this.syncSecret(organizationId, item, entry, userId, result);
       } catch (error) {
-        if (!isConflict(error)) {
+        if (!isConflict(error) && !(error instanceof SmSwitchedOffError)) {
           this.logFailure(`Can't sync the connected secret ${id}`, error);
         }
       }
     }
   }
 
-  private async isSwitchedOff(organizationId: string, userId: UserId): Promise<boolean> {
+  async isSwitchedOff(organizationId: string, userId: UserId): Promise<boolean> {
     const organizations = await firstValueFrom(this.organizationService.organizations$(userId));
     return organizations.find(({ id }) => id === organizationId)?.useSecretsManager === false;
   }

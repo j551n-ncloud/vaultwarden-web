@@ -13,7 +13,7 @@ import { KeyService } from "@bitwarden/key-management";
 import { EncryptService, KeyGenerationService } from "@bitwarden/legacy-crypto";
 
 import { SmSecretListItem } from "./secrets-manager.models";
-import { SecretsManagerService } from "./secrets-manager.service";
+import { SecretsManagerService, SmSwitchedOffError } from "./secrets-manager.service";
 
 // A throwaway certificate made for this test
 const CERTIFICATE = `-----BEGIN CERTIFICATE-----
@@ -100,6 +100,64 @@ describe("SecretsManagerService", () => {
       { enabled: false },
     ]);
     expect(syncService.fullSync).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends nothing for an organization which is off, as another one was just chosen", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    organizations = [
+      { id: "o1", useSecretsManager: true },
+      { id: "o2", useSecretsManager: false },
+    ];
+
+    for (const request of [
+      () => service.getProjects("o2"),
+      () => service.getSecrets("o2"),
+      () => service.getTrash("o2"),
+      () => service.getMachineAccounts("o2"),
+      () => service.getEvents("o2", "a", "b", null),
+    ]) {
+      await expect(request()).rejects.toBeInstanceOf(SmSwitchedOffError);
+    }
+
+    expect(apiService.send).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing for an organization once it is switched off here", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    let answer!: (value: unknown) => void;
+    apiService.send.mockImplementation((method) =>
+      method === "GET" ? new Promise((resolve) => (answer = resolve)) : Promise.resolve({}),
+    );
+    const methods = () => apiService.send.mock.calls.map(([method]) => method);
+    const settle = () => new Promise((resolve) => setTimeout(resolve));
+    // The state is still the old one while the switch is on its way
+    let synced!: () => void;
+    syncService.fullSync.mockReturnValue(
+      new Promise((resolve) => {
+        synced = () => {
+          organizations = [{ id: "o1", useSecretsManager: false }];
+          resolve(true);
+        };
+      }),
+    );
+
+    const before = service.getSecrets("o1");
+    await settle();
+    const switched = service.setEnabled("o1", false);
+    await settle();
+    // The switch waits for what is on its way
+    expect(methods()).toEqual(["GET"]);
+    await expect(service.getSecrets("o1")).rejects.toBeInstanceOf(SmSwitchedOffError);
+    answer({ secrets: [] });
+    await before;
+    await settle();
+    await expect(service.getSecrets("o1")).rejects.toBeInstanceOf(SmSwitchedOffError);
+    synced();
+    await switched;
+    await expect(service.getSecret("o1", "s1")).rejects.toBeInstanceOf(SmSwitchedOffError);
+    await expect(service.updateSecret(secret, {})).rejects.toBeInstanceOf(SmSwitchedOffError);
+
+    expect(methods()).toEqual(["GET", "PUT"]);
   });
 
   it.each([

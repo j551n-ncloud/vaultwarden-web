@@ -54,6 +54,13 @@ import { visibleText } from "./visible-text";
 /** Asked right before a write is sent, which can be long after it was started. */
 type StillWanted = () => boolean;
 
+/** A request which was not sent, since the Secrets Manager of its organization is off or being switched off. */
+export class SmSwitchedOffError extends Error {}
+
+/** The organization of the paths which name it, but not of the switch itself. */
+const ORGANIZATION_PATH =
+  /^\/(?:organizations\/([^/]+)\/(?!secrets-manager$)|secrets\/([^/]+)\/trash)/;
+
 /** The server refuses more at once. */
 const MAX_IDS = 500;
 
@@ -109,6 +116,9 @@ export class SecretsManagerService {
 
   private readonly projectsChanged$ = new Subject<void>();
   private lookingForSwitch: Promise<void> | null = null;
+  /** Switched off here, before the organization shows it. */
+  private readonly switchingOff = new Set<string>();
+  private readonly pending = new Set<Promise<unknown>>();
 
   /** The projects in the navigation, when somebody else changed the access to them. */
   reloadProjects() {
@@ -122,12 +132,28 @@ export class SecretsManagerService {
    * of the Secrets Manager is asked of an organization which is off.
    */
   async setEnabled(organizationId: string, enabled: boolean): Promise<void> {
-    await this.send("PUT", `/organizations/${organizationId}/secrets-manager`, { enabled });
+    const path = `/organizations/${organizationId}/secrets-manager`;
+    if (enabled) {
+      this.switchingOff.delete(organizationId);
+      await this.send("PUT", path, { enabled });
+    } else {
+      // Nothing new is sent from here on, and what is on its way is answered before the switch
+      this.switchingOff.add(organizationId);
+      try {
+        await Promise.allSettled([...this.pending]);
+        await this.send("PUT", path, { enabled });
+      } catch (error) {
+        this.switchingOff.delete(organizationId);
+        throw error;
+      }
+    }
     // A sync which was already on its way brings the old state
     for (let attempt = 0; attempt < 3; attempt++) {
       await this.syncService.fullSync(true);
       const organization = (await this.organizations()).find(({ id }) => id === organizationId);
       if (organization?.useSecretsManager === enabled) {
+        // From here on the organization itself says so
+        this.switchingOff.delete(organizationId);
         return;
       }
     }
@@ -254,13 +280,24 @@ export class SecretsManagerService {
     const { secrets } = await this.send(
       "GET",
       projectId ? `/projects/${projectId}/secrets` : `/organizations/${organizationId}/secrets`,
+      null,
+      true,
+      undefined,
+      organizationId,
     );
     return await this.toSecrets(organizationId, secrets);
   }
 
   /** This is logged as access to the secret. */
   async getSecret(organizationId: string, id: string): Promise<SmSecret> {
-    const response: SecretResponse = await this.send("GET", `/secrets/${id}`);
+    const response: SecretResponse = await this.send(
+      "GET",
+      `/secrets/${id}`,
+      null,
+      true,
+      undefined,
+      organizationId,
+    );
     if (response.id !== id) {
       throw new Error(this.i18nService.t("unexpectedError"));
     }
@@ -314,7 +351,7 @@ export class SecretsManagerService {
       }),
       lastKnownRevisionDate: secret.revisionDate,
     };
-    await this.send("PUT", `/secrets/${secret.id}`, body, true, stillWanted);
+    await this.send("PUT", `/secrets/${secret.id}`, body, true, stillWanted, secret.organizationId);
   }
 
   /** Into the trash. */
@@ -568,23 +605,40 @@ export class SecretsManagerService {
     body: unknown = null,
     hasResponse = true,
     stillWanted?: StillWanted,
+    organizationId = ORGANIZATION_PATH.exec(path)?.slice(1).find(Boolean),
   ): Promise<any> {
     const userId = await firstValueFrom(this.accountService.activeAccount$.pipe(getUserId));
     // Refreshes the token first when it is about to run out
     const token = await this.apiService.getActiveBearerToken(userId);
+    // Also for a caller which started before the switch, or a page which is about to go away
+    const off =
+      organizationId != null &&
+      (await this.organizations()).some(
+        ({ id, useSecretsManager }) => id === organizationId && useSecretsManager === false,
+      );
     // Nothing is waited for between this and the request
+    if (off || (organizationId != null && this.switchingOff.has(organizationId))) {
+      throw new SmSwitchedOffError(this.i18nService.t("smOffTitle"));
+    }
     if (stillWanted?.() === false) {
       throw new Error("The write is not wanted anymore");
     }
+    const request = this.apiService.send(method, path, body, false, hasResponse, null, (headers) =>
+      headers.set("Authorization", `Bearer ${token}`),
+    );
+    // Not the switch itself, which waits for the others
+    if (!path.endsWith("/secrets-manager")) {
+      this.pending.add(request);
+    }
     try {
-      return await this.apiService.send(method, path, body, false, hasResponse, null, (headers) =>
-        headers.set("Authorization", `Bearer ${token}`),
-      );
+      return await request;
     } catch (error) {
       if (error instanceof ErrorResponse && error.statusCode === 404) {
         await this.noticeSwitchedOff();
       }
       throw error;
+    } finally {
+      this.pending.delete(request);
     }
   }
 

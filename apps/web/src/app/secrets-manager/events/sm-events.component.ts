@@ -17,7 +17,7 @@ import { ValidationService } from "@bitwarden/common/platform/abstractions/valid
 import { EventService } from "../../dirt/event-logs/services/event.service";
 import { HeaderModule } from "../../layouts/header/header.module";
 import { SharedModule } from "../../shared";
-import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { SecretsManagerService, SmSwitchedOffError } from "../shared/secrets-manager.service";
 import { dialogOwner } from "../shared/sm-dialogs";
 import { SmNamesService } from "../shared/sm-names.service";
 import { SmRightsService } from "../shared/sm-rights";
@@ -92,7 +92,8 @@ export class SmEventsComponent implements OnInit {
     try {
       await this.update();
     } catch (error) {
-      if (this.owner.isOpen()) {
+      // Not when the organization which was just chosen has it off, the page goes away then
+      if (this.owner.isOpen() && !(error instanceof SmSwitchedOffError)) {
         this.validationService.showError(error);
       }
     }

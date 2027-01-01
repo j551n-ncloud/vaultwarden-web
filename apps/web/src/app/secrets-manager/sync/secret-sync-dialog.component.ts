@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
-import { filter, firstValueFrom, take } from "rxjs";
+import { filter, firstValueFrom, map, merge, take } from "rxjs";
 
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
@@ -65,13 +65,14 @@ export class SecretSyncDialogComponent {
 
   constructor() {
     // It can be open outside of the Secrets Manager, and it shows values
-    inject(SmRightsService)
-      .rights$(this.question.secret.organizationId)
-      .pipe(
-        filter(({ connect }) => !connect),
-        take(1),
-        takeUntilDestroyed(),
-      )
+    const rightsService = inject(SmRightsService);
+    const { organizationId } = this.question.secret;
+    merge(
+      rightsService.rights$(organizationId).pipe(map(({ connect }) => !connect)),
+      // Or the organization switches the Secrets Manager off
+      rightsService.off$(organizationId),
+    )
+      .pipe(filter(Boolean), take(1), takeUntilDestroyed())
       .subscribe(() => {
         this.owner.end();
         forceClose(this.dialogRef);

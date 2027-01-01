@@ -135,6 +135,17 @@ describe("SecretSyncPromptService", () => {
     expect(asked()).toEqual(["a", "b", "b", "b"]);
   });
 
+  it("doesn't ask when the Secrets Manager was switched off while it waited", async () => {
+    secretSyncService.sync.mockResolvedValueOnce({ ...nothing, questions: [question("a")] });
+    noDialogOpen$.next();
+    secretSyncService.isSwitchedOff.mockResolvedValue(true);
+    service.start();
+    await wait();
+    expect(dialogService.open).not.toHaveBeenCalled();
+    // The next sync skips the organization
+    expect(secretSyncService.sync).toHaveBeenCalledTimes(2);
+  });
+
   it("goes on after an error", async () => {
     secretSyncService.sync.mockRejectedValueOnce(new Error("offline"));
     service.start();

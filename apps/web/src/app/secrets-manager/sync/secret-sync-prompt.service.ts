@@ -131,8 +131,13 @@ export class SecretSyncPromptService {
           if (this.unlockedUserId !== question.userId) {
             return;
           }
+          // Also the Secrets Manager could have been switched off while waiting
+          if (await this.isOff(question)) {
+            continue;
+          }
           const answered = await openSecretSyncDialog(this.dialogService, question);
-          if (!answered) {
+          // A dialog which closed because of that was not postponed by the user
+          if (!answered && !(await this.isOff(question))) {
             this.postponed.add(keyOf(question));
           }
         }
@@ -141,6 +146,10 @@ export class SecretSyncPromptService {
       // For example the vault was locked meanwhile
       this.logService.error("Can't sync the connected secrets", error);
     }
+  }
+
+  private isOff({ secret, userId }: SyncQuestion) {
+    return this.secretSyncService.isSwitchedOff(secret.organizationId, userId);
   }
 
   private showUpdated(names: string[]) {

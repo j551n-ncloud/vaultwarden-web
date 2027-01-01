@@ -19,6 +19,7 @@ describe("sync question", () => {
   const smNamesService = mock<SmNamesService>();
   const dialogRef = mock<DialogRef>();
   let rights: BehaviorSubject<SmRights>;
+  let off: BehaviorSubject<boolean>;
 
   beforeEach(() => {
     mockReset(passwordRepromptService);
@@ -26,6 +27,7 @@ describe("sync question", () => {
     mockReset(dialogRef);
     smNamesService.machineAccounts.mockResolvedValue(new Map());
     rights = new BehaviorSubject(new SmRights(true));
+    off = new BehaviorSubject(false);
   });
 
   function open() {
@@ -48,7 +50,7 @@ describe("sync question", () => {
         { provide: PasswordRepromptService, useValue: passwordRepromptService },
         { provide: SecretSyncService, useValue: secretSyncService },
         { provide: SmNamesService, useValue: smNamesService },
-        { provide: SmRightsService, useValue: { rights$: () => rights } },
+        { provide: SmRightsService, useValue: { rights$: () => rights, off$: () => off } },
         { provide: ValidationService, useValue: mock<ValidationService>() },
       ],
     });
@@ -61,6 +63,15 @@ describe("sync question", () => {
     expect(dialogRef.close).not.toHaveBeenCalled();
 
     rights.next(new SmRights(false));
+
+    expect(dialogRef.close).toHaveBeenCalled();
+  });
+
+  it("closes when the Secrets Manager is switched off", () => {
+    open();
+    expect(dialogRef.close).not.toHaveBeenCalled();
+
+    off.next(true);
 
     expect(dialogRef.close).toHaveBeenCalled();
   });
