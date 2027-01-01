@@ -31,6 +31,7 @@ describe("project dialog", () => {
     mockReset(secretsManagerService);
     mockReset(dialogService);
     mockReset(toastService);
+    mockReset(validationService);
     access = {
       reader: [{ projectId: "apps", write: false }],
       writer: [{ projectId: "apps", write: true }],
@@ -100,7 +101,10 @@ describe("project dialog", () => {
     expect(dialog.inheriting()).toEqual([]);
 
     dialog.form.controls.name.setValue("Apps/web");
-    expect(dialog.inheriting()).toEqual([account("reader"), account("writer")]);
+    expect(dialog.inheriting()).toEqual([
+      { account: account("reader"), write: false },
+      { account: account("writer"), write: true },
+    ]);
 
     dialog.form.controls.name.setValue("Apps2");
     expect(dialog.inheriting()).toEqual([]);
@@ -282,31 +286,137 @@ describe("project dialog", () => {
     expect(secretsManagerService.setProjectAccess).not.toHaveBeenCalled();
   });
 
+  /** The first save shows the new list and saves nothing, the second one saves. */
+  async function saveAfterChange(dialog: any) {
+    await dialog.submit();
+
+    expect(dialog.listChanged()).toBe(true);
+    expect(secretsManagerService.createProject).not.toHaveBeenCalled();
+    expect(written()).toEqual([]);
+    const shown = dialog.inheriting().map(({ account }: any) => account.id);
+
+    await dialog.submit();
+
+    expect(secretsManagerService.createProject).toHaveBeenCalledTimes(1);
+    return shown;
+  }
+
   it.each([
     ["renamed", () => [project("apps", "Moved"), project("p", "old")]],
     ["doubled", () => [...projects, project("apps2", "/Apps/")]],
     ["damaged", () => [{ ...project("apps", "Apps"), originalName: null as string | null }]],
-  ])("gives nothing when the parent was %s after the dialog was opened", async (_, changed) => {
+  ])("shows it first when the parent was %s after the dialog was opened", async (_, changed) => {
     const dialog = await open();
     dialog.form.controls.name.setValue("Apps/web");
     expect(dialog.inheriting()).toHaveLength(2);
     projects = changed();
 
-    await dialog.submit();
-
-    expect(secretsManagerService.createProject).toHaveBeenCalled();
+    expect(await saveAfterChange(dialog)).toEqual([]);
     expect(written()).toEqual([]);
   });
 
-  it("takes the parent which is there when saving", async () => {
+  it("gives a parent which is new at saving only after it was shown", async () => {
     const dialog = await open();
     dialog.form.controls.name.setValue("Apps/team/web");
     projects = [...projects, project("team", "Apps/team")];
     access.other = [{ projectId: "team", write: true }];
 
+    expect(await saveAfterChange(dialog)).toEqual(["other"]);
+    expect(written().map(([id]) => id)).toEqual(["other"]);
+  });
+
+  it("shows a raised permission before it gives it", async () => {
+    const dialog = await open();
+    dialog.form.controls.name.setValue("Apps/web");
+    access.reader = [{ projectId: "apps", write: true }];
+
+    expect(await saveAfterChange(dialog)).toEqual(["reader", "writer"]);
+    expect(written()[0][1]).toContainEqual({ projectId: "new", write: true });
+  });
+
+  it("never gives more than was shown, even when it is raised while saving", async () => {
+    const dialog = await open();
+    dialog.form.controls.name.setValue("Apps/web");
+    secretsManagerService.createProject.mockImplementation(async () => {
+      access.reader = [{ projectId: "apps", write: true }];
+      return "new";
+    });
+
     await dialog.submit();
 
-    expect(written().map(([id]) => id)).toEqual(["other"]);
+    expect(written()[0][1]).toContainEqual({ projectId: "new", write: false });
+  });
+
+  it("works with the others when the access of one can't be read", async () => {
+    secretsManagerService.getProjectAccess.mockImplementation(async ({ id }) => {
+      if (id === "reader") {
+        throw new Error("gone");
+      }
+      return { access: access[id], mayChangeVault: false, version: "1" };
+    });
+    const dialog = await open();
+    dialog.form.controls.name.setValue("Apps/web");
+    expect(dialog.unchecked()).toEqual([account("reader")]);
+    expect(dialog.loadFailed()).toBe(false);
+
+    await dialog.submit();
+
+    expect(written().map(([id]) => id)).toEqual(["writer"]);
+    expect(toastService.showToast).toHaveBeenCalledWith({
+      variant: "warning",
+      message: ["smAccessNotChecked", "reader"],
+    });
+  });
+
+  it.each([
+    ["another parent", "Finance/old"],
+    ["another name", "Apps/other"],
+  ])("gives nothing when it has %s after the yes", async (_, name) => {
+    projects = [...projects, project("finance", "Finance")];
+    access.reader.push({ projectId: "finance", write: true });
+    dialogService.open.mockImplementation(() => {
+      projects = projects.map((item) => (item.id === "p" ? project("p", name) : item));
+      return { closed: of(true) } as any;
+    });
+    const dialog = await open({ project: project("p", "old") });
+    dialog.form.controls.name.setValue("Apps/old");
+
+    await dialog.submit();
+
+    expect(written()).toEqual([]);
+    expect(toastService.showToast).toHaveBeenCalledWith({
+      variant: "warning",
+      message: "smAccessParentChanged",
+    });
+  });
+
+  it("stops before the next write once it was closed", async () => {
+    const dialog = await open();
+    dialog.form.controls.name.setValue("Apps/web");
+    secretsManagerService.setProjectAccess.mockImplementation(async () => {
+      destroy();
+      throw conflict();
+    });
+    secretsManagerService.getProjectAccess.mockClear();
+
+    await dialog.submit();
+
+    expect(written().map(([id]) => id)).toEqual(["reader"]);
+    // Three for reading the lists again, one before the write
+    expect(secretsManagerService.getProjectAccess).toHaveBeenCalledTimes(4);
+    expect(toastService.showToast).not.toHaveBeenCalled();
+  });
+
+  it("reads no access and shows no error once it was closed during the load", async () => {
+    const load = slowProjects();
+    await open();
+
+    destroy();
+    load();
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(secretsManagerService.getProjectAccess).not.toHaveBeenCalled();
+    expect(validationService.showError).not.toHaveBeenCalled();
   });
 
   it("reads the names again after the yes", async () => {

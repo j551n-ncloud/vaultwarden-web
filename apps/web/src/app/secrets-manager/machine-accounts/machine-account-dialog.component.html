@@ -41,6 +41,16 @@
             <bit-hint>{{ "smNestedAccessHint" | i18n }}</bit-hint>
           </bit-form-field>
         </div>
+        @if (changedProjects().length > 0) {
+          <div class="tw-mb-4" role="alert">
+            <p class="tw-mb-1">{{ "smProjectsChanged" | i18n }}</p>
+            <ul class="tw-mb-0 tw-list-none tw-p-0">
+              @for (name of changedProjects(); track $index) {
+                <li class="tw-whitespace-pre-wrap tw-break-all tw-font-medium">{{ name }}</li>
+              }
+            </ul>
+          </div>
+        }
         <bit-table>
           <ng-container header>
             <tr>

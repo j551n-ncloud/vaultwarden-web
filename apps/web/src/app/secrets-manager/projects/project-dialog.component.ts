@@ -37,17 +37,43 @@ interface AccountAccess {
 interface Lists {
   projects: SmProject[];
   accounts: AccountAccess[];
+  /** Their access could not be read, so they get none. */
+  unchecked: SmMachineAccount[];
+}
+
+/** A machine account with the permission which was shown, or asked about. */
+interface Recipient {
+  account: SmMachineAccount;
+  write: boolean;
 }
 
 interface Outcome {
   /** Machine accounts which did not get access. */
   failed: SmMachineAccount[];
-  /** The lists could not be read, so nobody got access. */
-  unlisted: boolean;
+  unchecked: SmMachineAccount[];
+  /** The text which says why nobody got access. */
+  skipped?: "smAccessNotLoaded" | "smAccessParentChanged";
 }
 
+const NOTHING_LEFT: Outcome = Object.freeze({ failed: [], unchecked: [] });
+
 const withAccessTo = (accounts: AccountAccess[], projectId: string) =>
-  accounts.filter(({ access }) => access.some((item) => item.projectId === projectId));
+  accounts.flatMap(({ account, access }) => {
+    const item = access.find((item) => item.projectId === projectId);
+    return item ? [{ account, write: item.write }] : [];
+  });
+
+/** Who a new project of this name gets access from. */
+const recipientsOf = (lists: Lists, name: string) => {
+  const parent = findParent(name, lists.projects);
+  return { parent, recipients: parent ? withAccessTo(lists.accounts, parent.id) : [] };
+};
+
+const sameRecipients = (a: Recipient[], b: Recipient[]) =>
+  a.length === b.length &&
+  a.every(({ account, write }) =>
+    b.some((other) => other.account.id === account.id && other.write === write),
+  );
 
 @Component({
   selector: "app-sm-project-dialog",
@@ -71,17 +97,15 @@ export class ProjectDialogComponent {
   private readonly name = toSignal(this.form.controls.name.valueChanges, {
     initialValue: this.form.controls.name.value,
   });
-  /** For the line with the names only: saving reads everything again. */
+  /** What the dialog shows. Saving reads again, and may only take away from it. */
   private readonly preview = signal<Lists | null>(null);
   protected readonly loadFailed = signal(false);
+  protected readonly listChanged = signal(false);
+  protected readonly unchecked = computed(() => this.preview()?.unchecked ?? []);
   /** The machine accounts which a new project with this name takes over from its parent. */
   protected readonly inheriting = computed(() => {
     const lists = this.preview();
-    if (this.data.project || lists == null) {
-      return [];
-    }
-    const parent = findParent(this.name(), lists.projects);
-    return parent ? withAccessTo(lists.accounts, parent.id).map(({ account }) => account) : [];
+    return this.data.project || lists == null ? [] : recipientsOf(lists, this.name()).recipients;
   });
 
   protected readonly guard = guardDialog(() => this.form.dirty);
@@ -99,8 +123,10 @@ export class ProjectDialogComponent {
     try {
       this.preview.set(await this.readLists());
     } catch (error) {
-      this.loadFailed.set(true);
-      this.validationService.showError(error);
+      if (!this.closed()) {
+        this.loadFailed.set(true);
+        this.validationService.showError(error);
+      }
     }
   }
 
@@ -110,15 +136,30 @@ export class ProjectDialogComponent {
       this.secretsManagerService.getProjects(organizationId),
       this.secretsManagerService.getMachineAccounts(organizationId),
     ]);
+    const lists: Lists = { projects, accounts: [], unchecked: [] };
+    if (this.closed()) {
+      return lists;
+    }
     const compare = this.i18nService.collator?.compare;
     accounts.sort((a, b) => compare?.(a.name, b.name) ?? 0);
-    const withAccess = await Promise.all(
+    const results = await Promise.all(
       accounts.map(async (account) => {
-        const { access } = await this.secretsManagerService.getProjectAccess(account);
-        return { account, access };
+        try {
+          const { access } = await this.secretsManagerService.getProjectAccess(account);
+          return { account, access };
+        } catch {
+          return { account, access: null };
+        }
       }),
     );
-    return { projects, accounts: withAccess };
+    for (const { account, access } of results) {
+      if (access) {
+        lists.accounts.push({ account, access });
+      } else {
+        lists.unchecked.push(account);
+      }
+    }
+    return lists;
   }
 
   /** `null` when nobody may get access because of it: names which were never shown can't count. */
@@ -141,6 +182,7 @@ export class ProjectDialogComponent {
     const { project } = this.data;
     const { name } = this.form.getRawValue();
     const early = this.preview() == null && !this.loadFailed();
+    this.listChanged.set(false);
     let outcome: Outcome | undefined;
     // Waiting happens in here, so that the dialog can't be cancelled meanwhile
     await this.guard.save(async () => {
@@ -154,7 +196,7 @@ export class ProjectDialogComponent {
       } else if (name !== project.originalName) {
         outcome = await this.rename(project, name);
       } else {
-        outcome = { failed: [], unlisted: false };
+        outcome = NOTHING_LEFT;
       }
     });
     if (outcome == null || this.closed()) {
@@ -165,43 +207,59 @@ export class ProjectDialogComponent {
       message: this.i18nService.t(project ? "projectSaved" : "projectCreated"),
     });
     // The project is saved, so the dialog closes: saving again would create it twice
-    if (outcome.unlisted) {
+    if (outcome.skipped) {
       this.toastService.showToast({
         variant: "warning",
-        message: this.i18nService.t("smAccessNotLoaded"),
+        message: this.i18nService.t(outcome.skipped),
+      });
+    }
+    // One line each, names can contain commas
+    if (outcome.unchecked.length > 0) {
+      this.toastService.showToast({
+        variant: "warning",
+        message: [
+          this.i18nService.t("smAccessNotChecked"),
+          ...outcome.unchecked.map((a) => a.name),
+        ],
       });
     }
     if (outcome.failed.length > 0) {
       this.toastService.showToast({
         variant: "error",
-        // One line each, names can contain commas
         message: [this.i18nService.t("smAccessNotGiven"), ...outcome.failed.map((a) => a.name)],
       });
     }
     await this.dialogRef.close(true);
   };
 
-  /** `undefined` when the dialog was closed and nothing was saved. */
+  /** `undefined` when nothing was saved. */
   private async create(name: string): Promise<Outcome | undefined> {
+    const shown = this.inheriting();
     const lists = await this.readAgain();
     if (this.closed()) {
       return;
     }
-    const id = await this.secretsManagerService.createProject(this.data.organizationId, name);
-    if (lists == null) {
-      return { failed: [], unlisted: true };
+    const fresh = lists && recipientsOf(lists, name);
+    if (lists && !sameRecipients(shown, fresh.recipients)) {
+      // Nobody gets access who was not shown, so the new list has to be saved again
+      this.preview.set(lists);
+      this.listChanged.set(true);
+      return;
     }
-    const parent = findParent(name, lists.projects);
-    const accounts = parent ? withAccessTo(lists.accounts, parent.id) : [];
+    const id = await this.secretsManagerService.createProject(this.data.organizationId, name);
+    if (this.closed()) {
+      return;
+    }
+    if (lists == null) {
+      return { failed: [], unchecked: [], skipped: "smAccessNotLoaded" };
+    }
+    const { parent, recipients } = fresh;
+    if (parent == null) {
+      return NOTHING_LEFT;
+    }
     return {
-      failed: parent
-        ? await this.inherit(
-            accounts.map(({ account }) => account),
-            parent.id,
-            id,
-          )
-        : [],
-      unlisted: false,
+      failed: await this.inherit(recipients, parent.id, id),
+      unchecked: lists.unchecked,
     };
   }
 
@@ -212,16 +270,16 @@ export class ProjectDialogComponent {
     }
     await this.secretsManagerService.renameProject(project, name);
     if (lists == null) {
-      return { failed: [], unlisted: true };
+      return { failed: [], unchecked: [], skipped: "smAccessNotLoaded" };
     }
-    const done: Outcome = { failed: [], unlisted: false };
     const others = lists.projects.filter(({ id }) => id !== project.id);
     // Somebody else may have renamed it since the dialog was opened
     const current = lists.projects.find(({ id }) => id === project.id) ?? project;
     const parent = findParent(name, others);
     if (parent == null || parent.id === findParent(current.originalName, others)?.id) {
-      return done;
+      return NOTHING_LEFT;
     }
+    const done: Outcome = { failed: [], unchecked: lists.unchecked };
     const asked = this.missing(lists.accounts, parent.id, project.id);
     if (asked.length === 0 || this.closed()) {
       return done;
@@ -230,7 +288,7 @@ export class ProjectDialogComponent {
       titleKey: "smInheritAccessTitle",
       textKey: "smInheritAccessDesc",
       acceptKey: "smGiveAccess",
-      entries: asked,
+      entries: asked.map(({ account }) => account),
     });
     if (!confirmed || this.closed()) {
       return done;
@@ -239,57 +297,65 @@ export class ProjectDialogComponent {
     // The question may have been open for long
     const fresh = await this.readAgain();
     if (fresh == null) {
-      return { failed: [], unlisted: true };
+      return { failed: [], unchecked: [], skipped: "smAccessNotLoaded" };
     }
     const renamed = fresh.projects.find(({ id }) => id === project.id);
     const freshParent = findParent(
-      renamed?.originalName ?? null,
+      name,
       fresh.projects.filter(({ id }) => id !== project.id),
     );
-    if (freshParent == null) {
-      return done;
+    // The yes was about this name inside this parent
+    if (renamed?.originalName !== name || freshParent?.id !== parent.id) {
+      return { failed: [], unchecked: [], skipped: "smAccessParentChanged" };
     }
-    // Only the accounts which the yes was about
-    const ids = new Set(asked.map(({ id }) => id));
-    const accounts = this.missing(fresh.accounts, freshParent.id, project.id).filter(({ id }) =>
-      ids.has(id),
+    const now = this.missing(fresh.accounts, parent.id, project.id);
+    const recipients = asked.filter(({ account }) =>
+      now.some((item) => item.account.id === account.id),
     );
-    return { failed: await this.inherit(accounts, freshParent.id, project.id), unlisted: false };
+    return {
+      failed: await this.inherit(recipients, parent.id, project.id),
+      unchecked: fresh.unchecked,
+    };
   }
 
   /** The machine accounts which have the parent but not the project. */
   private missing(accounts: AccountAccess[], parentId: string, projectId: string) {
-    return withAccessTo(accounts, parentId)
-      .filter(({ access }) => !access.some((item) => item.projectId === projectId))
-      .map(({ account }) => account);
+    const has = new Set(withAccessTo(accounts, projectId).map(({ account }) => account.id));
+    return withAccessTo(accounts, parentId).filter(({ account }) => !has.has(account.id));
   }
 
   /** One after the other. Returns the machine accounts which did not get access. */
   private async inherit(
-    accounts: SmMachineAccount[],
+    recipients: Recipient[],
     parentId: string,
     projectId: string,
   ): Promise<SmMachineAccount[]> {
     const failed: SmMachineAccount[] = [];
-    for (const account of accounts) {
+    for (const recipient of recipients) {
+      if (this.closed()) {
+        break;
+      }
       try {
         try {
-          await this.addAccess(account, parentId, projectId);
+          await this.addAccess(recipient, parentId, projectId);
         } catch (error) {
           if (!(error instanceof ErrorResponse && error.statusCode === 409)) {
             throw error;
           }
-          await this.addAccess(account, parentId, projectId);
+          await this.addAccess(recipient, parentId, projectId);
         }
       } catch {
-        failed.push(account);
+        failed.push(recipient.account);
       }
     }
     return failed;
   }
 
-  /** Reads the access again, so that the permission is the current one and nothing else changes. */
-  private async addAccess(account: SmMachineAccount, parentId: string, projectId: string) {
+  /** Reads the access again, so that nothing else changes. */
+  private async addAccess({ account, write }: Recipient, parentId: string, projectId: string) {
+    if (this.closed()) {
+      return;
+    }
     const { access, mayChangeVault, version } =
       await this.secretsManagerService.getProjectAccess(account);
     const parent = access.find((item) => item.projectId === parentId);
@@ -298,7 +364,8 @@ export class ProjectDialogComponent {
     }
     await this.secretsManagerService.setProjectAccess(
       account,
-      [...access, { projectId, write: parent.write }],
+      // Never more than what was shown
+      [...access, { projectId, write: write && parent.write }],
       mayChangeVault,
       version,
     );

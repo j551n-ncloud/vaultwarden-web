@@ -22406,5 +22406,17 @@
   },
   "smAccessNotLoaded": {
     "message": "The machine accounts could not be loaded, so no machine account gets access."
+  },
+  "smAccessChanged": {
+    "message": "The list of machine accounts has changed, so nothing was saved. Check it and save again."
+  },
+  "smAccessNotChecked": {
+    "message": "These machine accounts could not be checked and get no access:"
+  },
+  "smAccessParentChanged": {
+    "message": "The project was changed in the meantime, so no machine account got access."
+  },
+  "smProjectsChanged": {
+    "message": "Nothing was saved. These projects changed and were taken out of the list. Check it and save again."
   }
 }

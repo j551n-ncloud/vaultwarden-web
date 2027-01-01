@@ -1,5 +1,5 @@
 import { TestBed } from "@angular/core/testing";
-import { mock } from "jest-mock-extended";
+import { mock, mockReset } from "jest-mock-extended";
 
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
@@ -14,6 +14,29 @@ const account = { id: "m1", organizationId: "o1", originalName: "ci" } as SmMach
 
 describe("machine account dialog", () => {
   const secretsManagerService = mock<SecretsManagerService>();
+
+  beforeEach(() => mockReset(secretsManagerService));
+
+  const project = (id: string, originalName = id) =>
+    ({ id, name: originalName, originalName }) as SmProject;
+
+  /** Picks "Apps" in a dialog which knows it and "Apps/a", with "other" there already. */
+  async function pickApps() {
+    secretsManagerService.getProjects.mockResolvedValue([
+      project("Apps"),
+      project("Apps/a"),
+      project("other"),
+    ]);
+    secretsManagerService.getProjectAccess.mockResolvedValue({
+      access: [{ projectId: "other", write: false }],
+      mayChangeVault: false,
+      version: "1",
+    });
+    secretsManagerService.setProjectAccess.mockResolvedValue("2");
+    const dialog = await open();
+    dialog.addProjects([{ id: "Apps" }]);
+    return dialog;
+  }
 
   async function open() {
     TestBed.configureTestingModule({
@@ -72,5 +95,54 @@ describe("machine account dialog", () => {
       { projectId: "Apps", write: true },
       { projectId: "Apps/a/b", write: true },
     ]);
+  });
+
+  const row = (projectId: string) => ({ projectId, write: false });
+
+  it("saves the rows when the names are still the same", async () => {
+    const dialog = await pickApps();
+
+    await dialog.submit();
+
+    expect(secretsManagerService.setProjectAccess).toHaveBeenCalledWith(
+      account,
+      [row("other"), row("Apps"), row("Apps/a")],
+      false,
+      "1",
+    );
+  });
+
+  it.each([
+    ["the project inside", project("Apps"), project("Apps/a", "Finance/a")],
+    ["the picked project", project("Apps", "Old"), project("Apps/a")],
+  ])("saves nothing at first when %s was renamed", async (_, picked, inside) => {
+    const dialog = await pickApps();
+    secretsManagerService.getProjects.mockResolvedValue([picked, inside, project("other")]);
+
+    await dialog.submit();
+
+    expect(secretsManagerService.setProjectAccess).not.toHaveBeenCalled();
+    expect(dialog.changedProjects()).toEqual(["Apps/a"]);
+    expect(dialog.access()).toEqual([row("other"), row("Apps")]);
+
+    await dialog.submit();
+
+    expect(secretsManagerService.setProjectAccess).toHaveBeenCalledWith(
+      account,
+      [row("other"), row("Apps")],
+      false,
+      "1",
+    );
+  });
+
+  it("does not check a row which was picked by hand", async () => {
+    const dialog = await pickApps();
+    dialog.removeProject("Apps/a");
+    dialog.addProjects([{ id: "Apps/a" }]);
+    secretsManagerService.getProjects.mockResolvedValue([project("Apps/a", "Finance/a")]);
+
+    await dialog.submit();
+
+    expect(secretsManagerService.setProjectAccess).toHaveBeenCalled();
   });
 });

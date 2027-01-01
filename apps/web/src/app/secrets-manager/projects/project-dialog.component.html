@@ -20,10 +20,26 @@
       <bit-hint>{{ "smNestedProjectHint" | i18n }}</bit-hint>
     </bit-form-field>
     <div aria-live="polite">
+      @if (listChanged()) {
+        <p class="tw-mb-0 tw-mt-3">{{ "smAccessChanged" | i18n }}</p>
+      }
       @if (inheriting().length > 0) {
         <p class="tw-mb-1 tw-mt-3">{{ "smNewProjectAccess" | i18n }}</p>
         <ul class="tw-mb-0 tw-max-h-40 tw-list-none tw-overflow-y-auto tw-p-0">
-          @for (account of inheriting(); track account.id) {
+          @for (item of inheriting(); track item.account.id) {
+            <li class="tw-whitespace-pre-wrap tw-break-all">
+              <span class="tw-font-medium">{{ item.account.name }}</span>
+              <span class="tw-text-sm tw-text-muted">
+                ({{ (item.write ? "canReadWrite" : "canRead") | i18n }})
+              </span>
+            </li>
+          }
+        </ul>
+      }
+      @if (unchecked().length > 0) {
+        <p class="tw-mb-1 tw-mt-3">{{ "smAccessNotChecked" | i18n }}</p>
+        <ul class="tw-mb-0 tw-max-h-40 tw-list-none tw-overflow-y-auto tw-p-0">
+          @for (account of unchecked(); track account.id) {
             <li class="tw-whitespace-pre-wrap tw-break-all tw-font-medium">{{ account.name }}</li>
           }
         </ul>

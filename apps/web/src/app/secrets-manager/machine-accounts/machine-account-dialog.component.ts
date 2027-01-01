@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  inject,
+  signal,
+} from "@angular/core";
 import { FormBuilder, Validators } from "@angular/forms";
 
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
@@ -57,6 +64,10 @@ export class MachineAccountDialogComponent {
 
   private readonly projects = signal<SmProject[]>([]);
   protected readonly access = signal<SmProjectAccess[]>([]);
+  /** For each row which was added because it is inside picked projects: their ids. */
+  private readonly addedInside = new Map<string, string[]>();
+  /** Projects whose rows were taken out again at the last save, since they changed. */
+  protected readonly changedProjects = signal<string[]>([]);
   private readonly accessChanged = signal(false);
   protected readonly availableProjects = computed<SelectItemView[]>(() => {
     const used = new Set(this.access().map(({ projectId }) => projectId));
@@ -81,7 +92,10 @@ export class MachineAccountDialogComponent {
     () => this.form.getRawValue().name !== (this.savedName() ?? "") || this.hasNewAccess(),
   );
 
+  private readonly closed = signal(false);
+
   constructor() {
+    inject(DestroyRef).onDestroy(() => this.closed.set(true));
     if (this.account && this.account.originalName == null) {
       // A damaged name stays as it is unless a new one is typed in
       const { name } = this.form.controls;
@@ -99,17 +113,23 @@ export class MachineAccountDialogComponent {
           ? this.secretsManagerService.getProjectAccess(this.account)
           : { access: [], mayChangeVault: false, version: "" },
       ]);
-      const compare = this.i18nService.collator?.compare;
-      this.projects.set(projects.sort((a, b) => compare?.(a.name, b.name) ?? 0));
+      this.setProjects(projects);
       this.access.set(access);
       this.form.controls.mayChangeVault.setValue(mayChangeVault);
       this.savedMayChangeVault.set(mayChangeVault);
       this.accessVersion.set(version);
       this.loading.set(false);
     } catch (error) {
-      this.validationService.showError(error);
-      await this.dialogRef.close();
+      if (!this.closed()) {
+        this.validationService.showError(error);
+        await this.dialogRef.close();
+      }
     }
+  }
+
+  private setProjects(projects: SmProject[]) {
+    const compare = this.i18nService.collator?.compare;
+    this.projects.set(projects.sort((a, b) => compare?.(a.name, b.name) ?? 0));
   }
 
   protected projectName(projectId: string): string {
@@ -122,20 +142,27 @@ export class MachineAccountDialogComponent {
     const { newWrite } = this.form.getRawValue();
     const picked = new Set(items.map(({ id }) => id));
     const parents = this.projects().filter(({ id }) => picked.has(id));
+    const used = new Set(this.access().map(({ projectId }) => projectId));
+    const added = new Set([...picked].filter((id) => !used.has(id)));
+    picked.forEach((id) => this.addedInside.delete(id));
     // The server can't know the nesting, so the projects inside get rows of their own
-    const inside = this.projects().filter(({ originalName }) =>
-      parents.some((parent) => isInside(originalName, parent.originalName)),
-    );
-    this.changeAccess((access) => {
-      const used = new Set(access.map(({ projectId }) => projectId));
-      const added = new Set([...picked, ...inside.map(({ id }) => id)]);
-      return [
-        ...access,
-        ...[...added]
-          .filter((id) => !used.has(id))
-          .map((id) => ({ projectId: id, write: newWrite })),
-      ];
-    });
+    for (const { id, originalName } of this.projects()) {
+      if (used.has(id) || picked.has(id)) {
+        continue;
+      }
+      const sources = parents.filter((parent) => isInside(originalName, parent.originalName));
+      if (sources.length > 0) {
+        added.add(id);
+        this.addedInside.set(
+          id,
+          sources.map((parent) => parent.id),
+        );
+      }
+    }
+    this.changeAccess((access) => [
+      ...access,
+      ...[...added].map((id) => ({ projectId: id, write: newWrite })),
+    ]);
   }
 
   protected setWrite(projectId: string, write: boolean) {
@@ -145,6 +172,7 @@ export class MachineAccountDialogComponent {
   }
 
   protected removeProject(projectId: string) {
+    this.addedInside.delete(projectId);
     this.changeAccess((access) => access.filter((item) => item.projectId !== projectId));
   }
 
@@ -168,7 +196,13 @@ export class MachineAccountDialogComponent {
       this.tab.set(MachineAccountTab.General);
       return;
     }
-    await this.guard.save(() => this.save());
+    let saved = false;
+    await this.guard.save(async () => {
+      saved = await this.save();
+    });
+    if (!saved || this.closed()) {
+      return;
+    }
     this.toastService.showToast({
       variant: "success",
       message: this.i18nService.t(this.account ? "machineAccountUpdated" : "machineAccountCreated"),
@@ -176,7 +210,39 @@ export class MachineAccountDialogComponent {
     await this.dialogRef.close(true);
   };
 
-  private async save() {
+  /**
+   * Reads the names again: a row which was added because of its name must still be inside what was picked. Takes out the
+   * others and returns `false`, so that the user sees the list before it is saved.
+   */
+  private async stillInside(): Promise<boolean> {
+    this.changedProjects.set([]);
+    if (this.addedInside.size === 0) {
+      return true;
+    }
+    const projects = await this.secretsManagerService.getProjects(this.data.organizationId);
+    const nameOf = (id: string) => projects.find((project) => project.id === id)?.originalName;
+    const changed = [...this.addedInside]
+      .filter(
+        ([id, sources]) =>
+          !sources.some((source) => isInside(nameOf(id) ?? null, nameOf(source) ?? null)),
+      )
+      .map(([id]) => id);
+    if (changed.length === 0) {
+      return true;
+    }
+    // The names which the rows had
+    this.changedProjects.set(changed.map((id) => this.projectName(id)));
+    changed.forEach((id) => this.removeProject(id));
+    this.setProjects(projects);
+    this.tab.set(MachineAccountTab.Projects);
+    return false;
+  }
+
+  /** Returns `false` when nothing was saved. */
+  private async save(): Promise<boolean> {
+    if (!(await this.stillInside()) || this.closed()) {
+      return false;
+    }
     const { name, mayChangeVault } = this.form.getRawValue();
     const { account, secretsManagerService } = this;
     if (account == null) {
@@ -186,14 +252,14 @@ export class MachineAccountDialogComponent {
         this.access(),
         mayChangeVault,
       );
-      return;
+      return true;
     }
     // The name first: when the second request fails, changed rights would stay unnoticed
     if (name !== (this.savedName() ?? "")) {
       await secretsManagerService.renameMachineAccount(account, name);
       this.savedName.set(name);
     }
-    if (this.hasNewAccess()) {
+    if (!this.closed() && this.hasNewAccess()) {
       this.accessVersion.set(
         await secretsManagerService.setProjectAccess(
           account,
@@ -205,6 +271,7 @@ export class MachineAccountDialogComponent {
       this.accessChanged.set(false);
       this.savedMayChangeVault.set(mayChangeVault);
     }
+    return true;
   }
 }
 
