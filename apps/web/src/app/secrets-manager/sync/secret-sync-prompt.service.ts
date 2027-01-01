@@ -115,9 +115,14 @@ export class SecretSyncPromptService {
   }
 
   private async run() {
+    // A run can wait its turn while the user locks or logs out
+    const runningFor = this.unlockedUserId;
     try {
       let question: SyncQuestion | undefined;
       do {
+        if (runningFor == null || this.unlockedUserId !== runningFor) {
+          return;
+        }
         const result = await this.secretSyncService.sync();
         const { updated, questions } = result;
         this.showUpdated(updated);
@@ -143,7 +148,11 @@ export class SecretSyncPromptService {
         }
       } while (question);
     } catch (error) {
-      // For example the vault was locked meanwhile
+      // Cut off by locking or logging out, which is no fault
+      if (this.unlockedUserId !== runningFor) {
+        this.logService.info("Stopped syncing the connected secrets", error);
+        return;
+      }
       this.logService.error("Can't sync the connected secrets", error);
     }
   }

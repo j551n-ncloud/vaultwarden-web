@@ -1,7 +1,7 @@
 import { Dialog } from "@angular/cdk/dialog";
 import { TestBed } from "@angular/core/testing";
 import { mock, MockProxy } from "jest-mock-extended";
-import { BehaviorSubject, of, Subject } from "rxjs";
+import { BehaviorSubject, Subject } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
@@ -36,6 +36,8 @@ describe("SecretSyncPromptService", () => {
   let secretSyncService: MockProxy<SecretSyncService>;
   let toastService: MockProxy<ToastService>;
   let closed: Subject<boolean | undefined>;
+  let logService: MockProxy<LogService>;
+  const account$ = new BehaviorSubject<{ id: string } | null>({ id: "user" });
   const status$ = new BehaviorSubject(AuthenticationStatus.Unlocked);
   const entries$ = new BehaviorSubject<{ revisionDate: Date }[] | null>(null);
   const noDialogOpen$ = new BehaviorSubject<void>(undefined);
@@ -51,6 +53,8 @@ describe("SecretSyncPromptService", () => {
   beforeEach(() => {
     jest.useFakeTimers();
     status$.next(AuthenticationStatus.Unlocked);
+    account$.next({ id: "user" });
+    logService = mock<LogService>();
     entries$.next([{ revisionDate: new Date(1) }]);
     dialogService = mock<DialogService>();
     dialogService.open.mockImplementation((): any => ({ closed: (closed = new Subject()) }));
@@ -59,7 +63,7 @@ describe("SecretSyncPromptService", () => {
     toastService = mock<ToastService>();
     TestBed.configureTestingModule({
       providers: [
-        { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
+        { provide: AccountService, useValue: { activeAccount$: account$ } },
         { provide: AuthService, useValue: { authStatusFor$: () => status$ } },
         { provide: CipherService, useValue: { cipherViews$: () => entries$ } },
         { provide: Dialog, useValue: { afterAllClosed: noDialogOpen$ } },
@@ -68,7 +72,7 @@ describe("SecretSyncPromptService", () => {
           provide: I18nService,
           useValue: { t: (key: string, ...values: string[]) => [key, ...values].join() },
         },
-        { provide: LogService, useValue: mock<LogService>() },
+        { provide: LogService, useValue: logService },
         { provide: SecretSyncService, useValue: secretSyncService },
         { provide: ToastService, useValue: toastService },
       ],
@@ -98,6 +102,37 @@ describe("SecretSyncPromptService", () => {
     status$.next(AuthenticationStatus.Unlocked);
     await wait();
     expect(secretSyncService.sync).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't sync what was waiting when the user logged out meanwhile", async () => {
+    service.start();
+    await wait();
+    service.start();
+    account$.next(null);
+    await wait();
+    expect(secretSyncService.sync).toHaveBeenCalledTimes(1);
+    expect(logService.error).not.toHaveBeenCalled();
+  });
+
+  it("logs no error for a sync which the logout cut off", async () => {
+    let fail!: (error: Error) => void;
+    secretSyncService.sync.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    service.start();
+    await wait();
+    account$.next(null);
+    fail(new Error("Null or undefined account"));
+    await wait();
+    expect(logService.error).not.toHaveBeenCalled();
+  });
+
+  it("doesn't sync again after a question which the logout closed", async () => {
+    secretSyncService.sync.mockResolvedValue({ ...nothing, questions: [question("a")] });
+    service.start();
+    await wait();
+    account$.next(null);
+    await answer(undefined);
+    expect(secretSyncService.sync).toHaveBeenCalledTimes(1);
+    expect(logService.error).not.toHaveBeenCalled();
   });
 
   it("doesn't ask when the vault was locked meanwhile", async () => {
