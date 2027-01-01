@@ -60,6 +60,30 @@ describe("SecretsManagerService", () => {
     service = TestBed.inject(SecretsManagerService);
   });
 
+  it("sends with the token of the user, but not as a request that can log the user out", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send.mockResolvedValue({ data: [] });
+
+    await service.getProjects("o1");
+
+    const [method, path, , authed, , , alterHeaders] = apiService.send.mock.calls[0];
+    expect([method, path]).toEqual(["GET", "/organizations/o1/projects"]);
+    // The API service logs out at a 401 or 403 only when this is true or a user id
+    expect(authed).toBe(false);
+    const headers = new Headers();
+    alterHeaders(headers);
+    expect(headers.get("Authorization")).toBe("Bearer token");
+    expect(apiService.getActiveBearerToken).toHaveBeenCalledWith("user");
+  });
+
+  it("hands on a 401 of the Secrets Manager as an error", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    const refused = new ErrorResponse(null, 401);
+    apiService.send.mockRejectedValue(refused);
+
+    await expect(service.getProjects("o1")).rejects.toBe(refused);
+  });
+
   const sent = () => apiService.send.mock.calls[0][2] as unknown as Record<string, unknown>;
   const input = { name: "TLS", note: "", projectId: null as string | null };
   const expiryDate = "enc:2050-01-01T00:00:00Z";

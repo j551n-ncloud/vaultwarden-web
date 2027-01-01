@@ -415,13 +415,24 @@ export class SecretsManagerService {
 
   // Helpers
 
-  private send(
+  /**
+   * Sends with the access token of the user, but not as a request of the user: for such a request
+   * the API service logs the user out of the whole vault at a 401 or 403. From the Secrets Manager
+   * that answer only says that it is not available, for example behind a proxy which refuses its
+   * paths, and it must not end the session of the password manager.
+   */
+  private async send(
     method: "GET" | "POST" | "PUT",
     path: string,
     body: unknown = null,
     hasResponse = true,
   ): Promise<any> {
-    return this.apiService.send(method, path, body, true, hasResponse);
+    const userId = await firstValueFrom(this.accountService.activeAccount$.pipe(getUserId));
+    // Refreshes the token first when it is about to run out
+    const token = await this.apiService.getActiveBearerToken(userId);
+    return this.apiService.send(method, path, body, false, hasResponse, null, (headers) =>
+      headers.set("Authorization", `Bearer ${token}`),
+    );
   }
 
   private async inParts<T>(ids: T[], action: (part: T[]) => Promise<any>): Promise<any[]> {
