@@ -1,7 +1,7 @@
 import { TestBed } from "@angular/core/testing";
 import { ActivatedRoute, convertToParamMap, Router, UrlTree } from "@angular/router";
 import { mock, mockReset } from "jest-mock-extended";
-import { EMPTY, of } from "rxjs";
+import { EMPTY, of, Subject } from "rxjs";
 
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
@@ -10,7 +10,7 @@ import { DialogService, ToastService } from "@bitwarden/components";
 
 import { ProjectsComponent } from "../projects/projects.component";
 import { SecretsComponent } from "../secrets/secrets.component";
-import { ownersAndAdminsOnly } from "../secrets-manager.routes";
+import { ownersAndAdminsOnly, secretsManagerRoutes } from "../secrets-manager.routes";
 import { SecretSyncPromptService } from "../sync/secret-sync-prompt.service";
 import { SecretSyncService } from "../sync/secret-sync.service";
 import { SmTrashComponent } from "../trash/sm-trash.component";
@@ -58,8 +58,10 @@ const project = (id: string, write: boolean) =>
 describe("what a member sees", () => {
   const secretsManagerService = mock<SecretsManagerService>();
   const validationService = mock<ValidationService>();
+  let changes: Subject<void>;
 
   beforeEach(() => {
+    changes = new Subject();
     mockReset(secretsManagerService);
     mockReset(validationService);
     secretsManagerService.getProjects.mockResolvedValue([project("p1", false)]);
@@ -89,7 +91,11 @@ describe("what a member sees", () => {
         { provide: SecretSyncService, useValue: { changed$: EMPTY } },
         {
           provide: SmRightsService,
-          useValue: { rights: async () => rights, rights$: () => of(rights) },
+          useValue: {
+            rights: async () => rights,
+            rights$: () => of(rights),
+            changes$: () => changes,
+          },
         },
         { provide: ToastService, useValue: mock<ToastService>() },
         { provide: ValidationService, useValue: validationService },
@@ -97,13 +103,18 @@ describe("what a member sees", () => {
     });
     renderTemplateOf(component as any);
     const fixture = TestBed.createComponent(component);
-    for (let round = 0; round < 3; round++) {
-      fixture.detectChanges();
-      await fixture.whenStable();
-    }
+    const settle = async () => {
+      for (let round = 0; round < 3; round++) {
+        fixture.detectChanges();
+        await fixture.whenStable();
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+    };
+    await settle();
     const element: HTMLElement = fixture.nativeElement;
     return {
       element,
+      settle,
       component: fixture.componentInstance as any,
       changing: () => controlsOf(element).filter((text) => CHANGING.includes(text)),
       checkboxes: () => element.querySelectorAll("input[type=checkbox]").length,
@@ -226,6 +237,54 @@ describe("what a member sees", () => {
     expect(page.changing()).toEqual([]);
     expect(page.checkboxes()).toBe(0);
     expect(secretsManagerService.restoreSecrets).not.toHaveBeenCalled();
+  });
+
+  it("shows the new rows and controls after a sync changed the access", async () => {
+    secretsManagerService.getProjects.mockResolvedValue([project("p1", true)]);
+    secretsManagerService.getSecrets.mockResolvedValue([secret("s1", { write: true })]);
+    const page = await render(SecretsComponent);
+    expect(page.changing()).toContain("newSecret");
+
+    secretsManagerService.getProjects.mockResolvedValue([project("p1", false)]);
+    secretsManagerService.getSecrets.mockResolvedValue([secret("s1")]);
+    changes.next();
+    await page.settle();
+
+    expect(page.changing()).toEqual([]);
+  });
+
+  it("offers no new secret after a load which failed", async () => {
+    secretsManagerService.getProjects.mockResolvedValue([project("p1", true)]);
+    secretsManagerService.getSecrets.mockResolvedValue([]);
+    const page = await render(SecretsComponent);
+
+    secretsManagerService.getSecrets.mockRejectedValue(new ErrorResponse(null, 404));
+    changes.next();
+    await page.settle();
+
+    expect(controlsOf(page.element)).toEqual(["tryAgain"]);
+  });
+
+  it("ignores the projects of an older load", async () => {
+    let release: (projects: SmProject[]) => void;
+    secretsManagerService.getProjects.mockReturnValueOnce(
+      new Promise((resolve) => (release = resolve)),
+    );
+    secretsManagerService.getSecrets.mockResolvedValue([]);
+    const page = await render(SecretsComponent);
+    changes.next();
+    await page.settle();
+
+    release!([project("p1", true)]);
+    await page.settle();
+
+    expect(page.changing()).toEqual([]);
+  });
+
+  it.each(["machine-accounts", "events"])("guards the page %s", (path) => {
+    const route = secretsManagerRoutes[1].children!.find((child) => child.path === path);
+
+    expect(route!.canActivate).toContain(ownersAndAdminsOnly);
   });
 
   it("is all there for an Owner or Admin", async () => {

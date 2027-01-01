@@ -176,4 +176,24 @@ describe("SecretsManagerService", () => {
       lastKnownAccessVersion: "1",
     });
   });
+
+  it.each([
+    [
+      "the access of members",
+      (wanted: () => boolean) => service.setPeopleAccess("p1", [], "1", wanted),
+    ],
+    ["a new project", (wanted: () => boolean) => service.createProject("o1", "NAME", wanted)],
+  ])("does not send %s which is not wanted anymore once the token is there", async (_, write) => {
+    let token: (value: string) => void;
+    apiService.getActiveBearerToken.mockReturnValue(new Promise((resolve) => (token = resolve)));
+    let wanted = true;
+    const writing = write(() => wanted);
+    await new Promise((resolve) => setTimeout(resolve));
+
+    wanted = false;
+    token!("token");
+
+    await expect(writing).rejects.toThrow();
+    expect(apiService.send).not.toHaveBeenCalled();
+  });
 });

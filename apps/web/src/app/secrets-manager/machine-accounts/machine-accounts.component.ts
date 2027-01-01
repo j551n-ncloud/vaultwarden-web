@@ -37,14 +37,22 @@ export class MachineAccountsComponent extends SmListComponent<MachineAccountRow>
   protected readonly Tab = MachineAccountTab;
 
   protected async load({ organizationId }: Params): Promise<MachineAccountRow[]> {
-    return await this.secretsManagerService.getMachineAccounts(organizationId);
+    // Not for somebody who isn't an Owner or Admin anymore, the page is left then
+    const { manage } = await this.rightsService.rights(organizationId);
+    return manage ? await this.secretsManagerService.getMachineAccounts(organizationId) : [];
   }
 
   protected async add() {
+    if (!this.rights().manage) {
+      return;
+    }
     await this.openDialog();
   }
 
   protected async edit(account: MachineAccountRow, tab?: MachineAccountTab) {
+    if (!this.rights().manage) {
+      return;
+    }
     await this.openDialog(account, tab);
   }
 
@@ -60,7 +68,7 @@ export class MachineAccountsComponent extends SmListComponent<MachineAccountRow>
   }
 
   protected async delete(accounts: MachineAccountRow[]) {
-    if (accounts.length === 0) {
+    if (accounts.length === 0 || !this.rights().manage) {
       return;
     }
     const one = accounts.length === 1;

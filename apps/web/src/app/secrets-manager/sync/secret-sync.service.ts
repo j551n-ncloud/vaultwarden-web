@@ -23,6 +23,7 @@ import {
   SmSecretListItem,
 } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { rightsOf } from "../shared/sm-rights";
 import { getVaultValue, hasVaultPlace, isReadable, setVaultValue } from "../shared/vault-value";
 
 import { mayDiffer, nextStep } from "./next-step";
@@ -88,10 +89,12 @@ export class SecretSyncService {
       complete: true,
     };
     const listed: SmSecretListItem[] = [];
-    for (const { id, enabled, canAccessSecretsManager, isAdmin } of organizations) {
+    for (const organization of organizations) {
+      const { id, enabled, canAccessSecretsManager } = organization;
       if (enabled && canAccessSecretsManager) {
         try {
-          await this.syncOrganization(id, userId, isAdmin, result, listed);
+          const { connect } = rightsOf(organization);
+          await this.syncOrganization(id, userId, connect, result, listed);
         } catch (error) {
           // The other organizations don't depend on it
           result.complete = false;
@@ -110,14 +113,14 @@ export class SecretSyncService {
   private async syncOrganization(
     organizationId: string,
     userId: UserId,
-    isAdmin: boolean,
+    connect: boolean,
     result: SyncResult,
     listed: SmSecretListItem[],
   ) {
     const secrets = await this.secretsManagerService.getSecrets(organizationId);
     listed.push(...secrets);
     // A member only lists them, for the certificates: they load no value and write nothing
-    const toCompare = isAdmin ? secrets.filter(({ link }) => mayDiffer(link)) : [];
+    const toCompare = connect ? secrets.filter(({ link }) => mayDiffer(link)) : [];
     if (toCompare.length === 0) {
       return;
     }

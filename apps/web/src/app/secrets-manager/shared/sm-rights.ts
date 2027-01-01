@@ -1,10 +1,19 @@
 import { inject, Injectable } from "@angular/core";
-import { distinctUntilChanged, firstValueFrom, map, Observable, switchMap } from "rxjs";
+import {
+  combineLatest,
+  distinctUntilChanged,
+  firstValueFrom,
+  map,
+  Observable,
+  skip,
+  switchMap,
+} from "rxjs";
 
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { getUserId } from "@bitwarden/common/auth/services/account.service";
 import { getById } from "@bitwarden/common/platform/misc";
+import { SyncService } from "@bitwarden/common/platform/sync";
 
 /** A project or secret, as far as it matters for what may be done with it. */
 interface Writable {
@@ -38,6 +47,18 @@ export class SmRights {
   mayWrite(item: Writable | null | undefined): boolean {
     return this.admin || (item?.write === true && !item.connected && !item.link);
   }
+
+  /** Whether there is any project to create a secret in. Owners and Admins also create without a project. */
+  mayCreateIn(projects: Writable[]): boolean {
+    return this.admin || projects.some((project) => this.mayWrite(project));
+  }
+}
+
+export function rightsOf(
+  organization: { isAdmin?: boolean; useGroups?: boolean } | null | undefined,
+): SmRights {
+  // Owners and Admins of the organization
+  return new SmRights(organization?.isAdmin === true, organization?.useGroups === true);
 }
 
 /** Until it is known who the user is: the least. */
@@ -47,16 +68,33 @@ export const NO_RIGHTS = new SmRights(false);
 export class SmRightsService {
   private readonly accountService = inject(AccountService);
   private readonly organizationService = inject(OrganizationService);
+  private readonly syncService = inject(SyncService);
 
   rights$(organizationId: string): Observable<SmRights> {
     return this.accountService.activeAccount$.pipe(
       getUserId,
       switchMap((userId) => this.organizationService.organizations$(userId)),
       getById(organizationId),
-      // Owners and Admins of the organization
-      map((organization) => [organization?.isAdmin === true, organization?.useGroups === true]),
-      distinctUntilChanged(([admin, groups], other) => admin === other[0] && groups === other[1]),
-      map(([admin, groups]) => new SmRights(admin, groups)),
+      map(rightsOf),
+      distinctUntilChanged((a, b) => a.manage === b.manage && a.groups === b.groups),
+    );
+  }
+
+  /**
+   * Emits when what the user may see could have changed: other rights, or a sync. The server asks for a sync when the
+   * access to projects changes, which the organization itself doesn't show.
+   */
+  changes$(organizationId: string): Observable<void> {
+    return combineLatest([
+      this.rights$(organizationId),
+      this.syncService.activeUserLastSync$(),
+    ]).pipe(
+      distinctUntilChanged(
+        ([rights, synced], [other, otherSynced]) =>
+          rights === other && synced?.getTime() === otherSynced?.getTime(),
+      ),
+      skip(1),
+      map((): void => undefined),
     );
   }
 

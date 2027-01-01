@@ -53,6 +53,14 @@ interface Recipient {
   write: boolean;
 }
 
+/** The project which gets the access of its parent, and both names as they have to be. */
+interface Inheritance {
+  projectId: string;
+  name: string;
+  parentId: string;
+  parentName: string | null;
+}
+
 interface Outcome {
   /** Machine accounts which did not get access. */
   failed: SmMachineAccount[];
@@ -80,7 +88,12 @@ const recipientsOf = (lists: Lists, name: string) => {
 const sameRecipients = (a: Recipient[], b: Recipient[]) =>
   a.length === b.length &&
   a.every(({ account, write }) =>
-    b.some((other) => other.account.id === account.id && other.write === write),
+    b.some(
+      (other) =>
+        other.account.id === account.id &&
+        other.account.originalName === account.originalName &&
+        other.write === write,
+    ),
   );
 
 @Component({
@@ -107,6 +120,8 @@ export class ProjectDialogComponent {
   });
   /** Only for the members and groups which are added next. */
   protected readonly newWrite = new FormControl(false, { nonNullable: true });
+  /** The project as the dialog shows it, which somebody else can rename while the dialog is open. */
+  protected readonly current = signal(this.data.project);
   /** What both fields said when the name was split, so that an unchanged name stays exactly as it is. */
   private readonly split = signal({
     name: this.data.project?.originalName ?? "",
@@ -123,6 +138,8 @@ export class ProjectDialogComponent {
   protected readonly rights = signal<SmRights | null>(null);
   protected readonly people = signal<ProjectAccess | null>(null);
   protected readonly parentChanged = signal(false);
+  /** Why the last save stopped, as a text key. */
+  protected readonly notice = signal<string | null>(null);
   /** An existing project is only shown once its name could be split. */
   protected readonly splitting = computed(
     () => this.data.project != null && this.preview() == null && !this.loadFailed(),
@@ -130,13 +147,15 @@ export class ProjectDialogComponent {
   /** The projects this one can be put inside: not itself, and none which is inside it. */
   protected readonly parents = computed(() => {
     const projects = this.preview()?.projects ?? [];
-    const { project } = this.data;
+    const project = this.current();
     const own = projects.find(({ id }) => id === project?.id) ?? project;
     const compare = this.i18nService.collator?.compare;
     return projects
       .filter(
         ({ id, originalName }) =>
+          // Nothing can be inside a name which is only slashes
           originalName != null &&
+          /[^/]/.test(originalName) &&
           id !== project?.id &&
           !(own && isInside(originalName, own.originalName)),
       )
@@ -163,6 +182,8 @@ export class ProjectDialogComponent {
   /** Also without asking, like when the vault locks. */
   private readonly closed = signal(false);
   private readonly loaded: Promise<void>;
+  /** The machine accounts which were visible, the last time the tab with them was shown. */
+  private readonly seen = signal<Recipient[]>([]);
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.closed.set(true));
@@ -176,9 +197,21 @@ export class ProjectDialogComponent {
     this.loaded = this.load();
   }
 
+  protected selectTab(tab: number) {
+    this.noteSeen();
+    this.tab.set(tab);
+  }
+
+  /** The names of the machine accounts are only on the first tab. */
+  private noteSeen() {
+    if (this.tab() === ProjectTab.Info && this.preview() != null) {
+      this.seen.set(this.inheriting());
+    }
+  }
+
   /** The name which gets saved. */
   private fullName(name: string, parentId: string | null): string {
-    const { project } = this.data;
+    const project = this.current();
     if (project && name === this.split().name && parentId === this.split().parent) {
       return project.originalName ?? "";
     }
@@ -192,13 +225,9 @@ export class ProjectDialogComponent {
 
   /** Splits the name of an existing project into the two fields, unless something was typed already. */
   private splitFields(projects: SmProject[]) {
-    const { project } = this.data;
+    const project = this.current();
     const { name, parent } = this.form.getRawValue();
     if (project == null || name !== this.split().name || parent != null) {
-      return;
-    }
-    const current = projects.find(({ id }) => id === project.id) ?? project;
-    if (current.originalName !== project.originalName) {
       return;
     }
     const parts = splitName(
@@ -220,12 +249,22 @@ export class ProjectDialogComponent {
           rights.groups,
           this.secretsManagerService,
           this.smNamesService,
+          () => this.closed(),
         )
       : null;
     this.people.set(people);
+    // The dialog is only for Owners and Admins
+    if (!rights.manage) {
+      await this.dialogRef.close();
+      return;
+    }
     try {
       const lists = await this.readLists();
       this.preview.set(lists);
+      const fresh = lists.projects.find(({ id }) => id === project?.id);
+      if (fresh && fresh.originalName !== project?.originalName) {
+        this.adopt(fresh);
+      }
       this.splitFields(lists.projects);
     } catch (error) {
       if (!this.closed()) {
@@ -289,33 +328,42 @@ export class ProjectDialogComponent {
       return;
     }
     if (this.form.invalid) {
-      this.tab.set(ProjectTab.Info);
+      this.selectTab(ProjectTab.Info);
       return;
     }
-    const { project } = this.data;
+    // What the dialog shows now, when the button is pressed
+    const project = this.current();
     const typed = this.form.getRawValue();
     const early = this.preview() == null && !this.loadFailed();
+    this.noteSeen();
+    const shown = this.seen();
     this.listChanged.set(false);
     this.parentChanged.set(false);
+    this.notice.set(null);
     let outcome: Outcome | undefined;
     // Waiting happens in here, so that the dialog can't be cancelled meanwhile
     await this.guard.save(async () => {
-      await this.loaded;
-      // The names appear only now, they have to be seen before saving
-      if (this.closed() || (early && this.inheriting().length > 0)) {
-        return;
-      }
-      // An early save of an existing project used the field as it was, before it was split
-      const name =
-        early && project && typed.name === project.originalName
-          ? typed.name
-          : this.fullName(typed.name, typed.parent);
-      if (project == null) {
-        outcome = await this.create(name);
-      } else if (name !== (project.originalName ?? "")) {
-        outcome = await this.rename(project, name);
-      } else if ((await this.peopleAsShown()) && (await this.savePeople(project.id))) {
-        outcome = NOTHING_LEFT;
+      try {
+        await this.loaded;
+        if (this.closed() || !this.rights()?.manage) {
+          return;
+        }
+        // An early save of an existing project used the field as it was, before it was split
+        const name =
+          early && project && typed.parent == null && typed.name === project.originalName
+            ? typed.name
+            : this.fullName(typed.name, typed.parent);
+        const onlySlashes = typed.name !== "" && !/[^/\s]/.test(typed.name);
+        if (typed.parent != null && onlySlashes && name !== project?.originalName) {
+          this.stop("smNameOnlySlashes");
+          return;
+        }
+        outcome = project ? await this.update(project, name) : await this.create(name, shown);
+      } catch (error) {
+        // Nothing to tell anybody once the dialog is gone
+        if (!this.closed()) {
+          throw error;
+        }
       }
     });
     if (outcome == null || this.closed()) {
@@ -323,7 +371,7 @@ export class ProjectDialogComponent {
     }
     this.toastService.showToast({
       variant: "success",
-      message: this.i18nService.t(project ? "projectSaved" : "projectCreated"),
+      message: this.i18nService.t(this.data.project ? "projectSaved" : "projectCreated"),
     });
     // The project is saved, so the dialog closes: saving again would create it twice
     if (outcome.peopleFailed) {
@@ -357,24 +405,67 @@ export class ProjectDialogComponent {
     await this.dialogRef.close(true);
   };
 
+  private stop(notice: string) {
+    this.notice.set(notice);
+    this.tab.set(ProjectTab.Info);
+  }
+
+  /** Shows the project under its new name. What was typed stays. */
+  private adopt(project: SmProject) {
+    const { name, parent } = this.form.getRawValue();
+    const untouched = name === this.split().name && parent === this.split().parent;
+    this.current.set(project);
+    this.split.set({ name: project.originalName ?? "", parent: null });
+    if (untouched) {
+      this.form.setValue(this.split());
+      this.splitFields(this.preview()?.projects ?? []);
+    }
+  }
+
+  private show(projects: SmProject[], lists: Lists | null) {
+    this.preview.update((shown) => lists ?? { accounts: [], unchecked: [], ...shown, projects });
+  }
+
+  /** Whether the project still has the name which was shown when the button was pressed. */
+  private projectAsShown(shown: SmProject, projects: SmProject[], lists: Lists | null): boolean {
+    const fresh = projects.find(({ id }) => id === shown.id);
+    if (fresh == null) {
+      this.stop("smProjectGone");
+      return false;
+    }
+    if (fresh.originalName === shown.originalName) {
+      return true;
+    }
+    this.show(projects, lists);
+    this.adopt(fresh);
+    this.stop("smProjectRenamed");
+    return false;
+  }
+
   /**
-   * Whether the project picked to put this one inside still has the name which was shown. Otherwise the new names are
-   * shown and nothing is saved.
+   * Whether the project picked to put this one inside still has the name which was shown, and is not inside this one.
+   * Otherwise the new names are shown and nothing is saved.
    */
-  private parentAsShown(lists: Lists | null): boolean {
+  private parentAsShown(projects: SmProject[], lists: Lists | null): boolean {
     const parentId = this.form.getRawValue().parent;
-    // Not changed here, so the name stays as it is
-    if (lists == null || parentId == null || parentId === this.split().parent) {
+    if (parentId == null) {
       return true;
     }
     const nameIn = (projects: SmProject[]) =>
       projects.find(({ id }) => id === parentId)?.originalName;
-    const fresh = nameIn(lists.projects);
-    if (fresh === nameIn(this.preview()?.projects ?? [])) {
+    const fresh = nameIn(projects);
+    const project = this.current();
+    const inside =
+      project != null && (parentId === project.id || isInside(fresh ?? null, project.originalName));
+    if (fresh === nameIn(this.preview()?.projects ?? []) && !inside) {
       return true;
     }
-    this.preview.set(lists);
-    if (fresh == null) {
+    this.show(projects, lists);
+    // The fields have to be composed from what is shown from now on
+    if (project) {
+      this.split.set({ name: project.originalName ?? "", parent: null });
+    }
+    if (fresh == null || inside) {
       this.form.controls.parent.setValue(null);
     }
     this.parentChanged.set(true);
@@ -401,11 +492,18 @@ export class ProjectDialogComponent {
   }
 
   /** `undefined` when nothing was saved. */
-  private async create(name: string): Promise<Outcome | undefined> {
-    const shown = this.inheriting();
+  private async create(name: string, shown: Recipient[]): Promise<Outcome | undefined> {
+    const { organizationId } = this.data;
     const lists = await this.readAgain();
-    if (this.closed() || !this.parentAsShown(lists)) {
+    if (this.closed()) {
       return;
+    }
+    if (this.form.getRawValue().parent != null) {
+      const projects =
+        lists?.projects ?? (await this.secretsManagerService.getProjects(organizationId));
+      if (this.closed() || !this.parentAsShown(projects, lists)) {
+        return;
+      }
     }
     const fresh = lists && recipientsOf(lists, name);
     if (lists && !sameRecipients(shown, fresh.recipients)) {
@@ -418,7 +516,11 @@ export class ProjectDialogComponent {
     if (!(await this.peopleAsShown())) {
       return;
     }
-    const id = await this.secretsManagerService.createProject(this.data.organizationId, name);
+    const id = await this.secretsManagerService.createProject(
+      organizationId,
+      name,
+      () => !this.closed(),
+    );
     if (this.closed()) {
       return;
     }
@@ -439,30 +541,75 @@ export class ProjectDialogComponent {
       return { ...NOTHING_LEFT, peopleFailed };
     }
     return {
-      failed: await this.inherit(recipients, parent.id, id),
+      failed: await this.inherit(recipients, {
+        projectId: id,
+        name,
+        parentId: parent.id,
+        parentName: parent.originalName,
+      }),
       unchecked: lists.unchecked,
       peopleFailed,
     };
   }
 
-  private async rename(project: SmProject, name: string): Promise<Outcome | undefined> {
-    const lists = await this.readAgain();
-    if (this.closed() || !this.parentAsShown(lists)) {
+  /** Saves an existing project. `undefined` when the dialog has to stay. */
+  private async update(project: SmProject, name: string): Promise<Outcome | undefined> {
+    const rename = name !== (project.originalName ?? "");
+    const accessChanged = this.people()?.changed() === true;
+    if (!rename && !accessChanged) {
+      return NOTHING_LEFT;
+    }
+    const lists = rename ? await this.readAgain() : null;
+    if (this.closed()) {
       return;
+    }
+    const projects =
+      lists?.projects ?? (await this.secretsManagerService.getProjects(this.data.organizationId));
+    if (this.closed() || !this.projectAsShown(project, projects, lists)) {
+      return;
+    }
+    if (rename) {
+      if (!this.parentAsShown(projects, lists)) {
+        return;
+      }
+      // Also when it was typed with a "/" instead of picked
+      if (isInside(name, project.originalName)) {
+        this.stop("smNestedInItself");
+        return;
+      }
     }
     // The access first: when it was changed meanwhile, nothing at all is saved
     if (!(await this.peopleAsShown()) || !(await this.savePeople(project.id)) || this.closed()) {
       return;
     }
-    await this.secretsManagerService.renameProject(project, name);
+    if (!rename) {
+      return NOTHING_LEFT;
+    }
+    try {
+      await this.secretsManagerService.renameProject(project, name, () => !this.closed());
+    } catch (error) {
+      if (!accessChanged || this.closed()) {
+        throw error;
+      }
+      this.stop("smAccessSavedNotRenamed");
+      this.validationService.showError(error);
+      return;
+    }
     if (lists == null) {
       return { failed: [], unchecked: [], skipped: "smAccessNotLoaded" };
     }
+    return await this.inheritAfterRename(project, name, lists);
+  }
+
+  /** Rule 3: a rename which gives another parent asks about the machine accounts of that one. */
+  private async inheritAfterRename(
+    project: SmProject,
+    name: string,
+    lists: Lists,
+  ): Promise<Outcome> {
     const others = lists.projects.filter(({ id }) => id !== project.id);
-    // Somebody else may have renamed it since the dialog was opened
-    const current = lists.projects.find(({ id }) => id === project.id) ?? project;
     const parent = findParent(name, others);
-    if (parent == null || parent.id === findParent(current.originalName, others)?.id) {
+    if (parent == null || parent.id === findParent(project.originalName, others)?.id) {
       return NOTHING_LEFT;
     }
     const done: Outcome = { failed: [], unchecked: lists.unchecked };
@@ -499,7 +646,12 @@ export class ProjectDialogComponent {
       now.some((item) => item.account.id === account.id),
     );
     return {
-      failed: await this.inherit(recipients, parent.id, project.id),
+      failed: await this.inherit(recipients, {
+        projectId: project.id,
+        name,
+        parentId: parent.id,
+        parentName: freshParent.originalName,
+      }),
       unchecked: fresh.unchecked,
     };
   }
@@ -511,11 +663,7 @@ export class ProjectDialogComponent {
   }
 
   /** One after the other. Returns the machine accounts which did not get access. */
-  private async inherit(
-    recipients: Recipient[],
-    parentId: string,
-    projectId: string,
-  ): Promise<SmMachineAccount[]> {
+  private async inherit(recipients: Recipient[], to: Inheritance): Promise<SmMachineAccount[]> {
     const failed: SmMachineAccount[] = [];
     for (const recipient of recipients) {
       if (this.closed()) {
@@ -523,12 +671,12 @@ export class ProjectDialogComponent {
       }
       try {
         try {
-          await this.addAccess(recipient, parentId, projectId);
+          await this.addAccess(recipient, to);
         } catch (error) {
           if (!(error instanceof ErrorResponse && error.statusCode === 409)) {
             throw error;
           }
-          await this.addAccess(recipient, parentId, projectId);
+          await this.addAccess(recipient, to);
         }
       } catch {
         failed.push(recipient.account);
@@ -537,23 +685,41 @@ export class ProjectDialogComponent {
     return failed;
   }
 
-  /** Reads the access again, so that nothing else changes. */
-  private async addAccess({ account, write }: Recipient, parentId: string, projectId: string) {
+  /**
+   * Reads the access again, so that nothing else changes, and the names: throws when the account, the project or its
+   * parent is not called as it was shown.
+   */
+  private async addAccess({ account, write }: Recipient, to: Inheritance) {
     if (this.closed()) {
       return;
     }
-    const { access, mayChangeVault, version } =
-      await this.secretsManagerService.getProjectAccess(account);
-    const parent = access.find((item) => item.projectId === parentId);
-    if (this.closed() || parent == null || access.some((item) => item.projectId === projectId)) {
+    const { organizationId } = this.data;
+    const [{ access, mayChangeVault, version }, projects, accounts] = await Promise.all([
+      this.secretsManagerService.getProjectAccess(account),
+      this.secretsManagerService.getProjects(organizationId),
+      this.secretsManagerService.getMachineAccounts(organizationId),
+    ]);
+    const parent = access.find((item) => item.projectId === to.parentId);
+    if (this.closed() || parent == null || access.some((item) => item.projectId === to.projectId)) {
       return;
+    }
+    const others = projects.filter(({ id }) => id !== to.projectId);
+    const freshParent = findParent(to.name, others);
+    if (
+      accounts.find(({ id }) => id === account.id)?.originalName !== account.originalName ||
+      projects.find(({ id }) => id === to.projectId)?.originalName !== to.name ||
+      freshParent?.id !== to.parentId ||
+      freshParent.originalName !== to.parentName
+    ) {
+      throw new Error("Not as it was shown");
     }
     await this.secretsManagerService.setProjectAccess(
       account,
       // Never more than what was shown
-      [...access, { projectId, write: write && parent.write }],
+      [...access, { projectId: to.projectId, write: write && parent.write }],
       mayChangeVault,
       version,
+      () => !this.closed(),
     );
   }
 }

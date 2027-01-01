@@ -68,7 +68,8 @@ export class SecretVersionsDialogComponent {
         ? Promise.all([
             this.smNamesService.members(organizationId),
             this.smNamesService.machineAccounts(organizationId),
-          ])
+            // No names for somebody who isn't an Owner or Admin anymore, the values are still theirs to see
+          ]).catch((): null => null)
         : null;
       const [versions, secret, editors] = await Promise.all([
         this.secretsManagerService.getSecretVersions(this.secret),

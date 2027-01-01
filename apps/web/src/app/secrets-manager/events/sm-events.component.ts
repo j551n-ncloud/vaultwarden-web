@@ -19,6 +19,7 @@ import { HeaderModule } from "../../layouts/header/header.module";
 import { SharedModule } from "../../shared";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { SmNamesService } from "../shared/sm-names.service";
+import { SmRightsService } from "../shared/sm-rights";
 
 import { smEventMessageKey } from "./sm-event-messages";
 
@@ -62,6 +63,7 @@ export class SmEventsComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly secretsManagerService = inject(SecretsManagerService);
   private readonly smNamesService = inject(SmNamesService);
+  private readonly smRightsService = inject(SmRightsService);
   private readonly validationService = inject(ValidationService);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -104,6 +106,10 @@ export class SmEventsComponent implements OnInit {
     try {
       const values = this.form.getRawValue();
       const [start, end] = this.eventService.formatDateFilters(values.start, values.end);
+      // Not for somebody who isn't an Owner or Admin anymore, the page is left then
+      if (!(await this.smRightsService.rights(organizationId)).manage) {
+        return;
+      }
       const [response, members, machineAccounts, projects, secrets] = await Promise.all([
         this.secretsManagerService.getEvents(organizationId, start, end, null),
         orNothing(this.smNamesService.members(organizationId).then(({ byUserId }) => byUserId)),
@@ -137,6 +143,9 @@ export class SmEventsComponent implements OnInit {
       return;
     }
     const { organizationId, start, end, names } = query;
+    if (!(await this.smRightsService.rights(organizationId)).manage) {
+      return;
+    }
     const response = await this.secretsManagerService.getEvents(
       organizationId,
       start,

@@ -52,8 +52,11 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
   protected readonly project = signal<SmProject | undefined>(undefined);
   protected readonly mayDiffer = mayDiffer;
   protected readonly expiryState = expiryState;
-  /** For members: whether there is a project they can write to. */
-  private readonly writableProject = signal(false);
+  /** For members: all projects, for knowing whether there is one they can write to. */
+  private readonly projects = signal<SmProject[]>([]);
+  /** Which load is the newest, an older one must not change anything. */
+  private readonly round = signal(0);
+  private readonly organizationShown = signal<string | undefined>(undefined);
   private readonly projectId = toSignal(this.route.params.pipe(map(({ projectId }) => projectId)));
   /** In a project, that one has to be writable. */
   protected readonly canCreate = computed(() => {
@@ -61,7 +64,13 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
     if (rights.manage) {
       return true;
     }
-    return this.projectId() == null ? this.writableProject() : rights.mayWrite(this.project());
+    // After a failed load, what is known about the projects is out of date
+    if (this.state() === "failed") {
+      return false;
+    }
+    return this.projectId() == null
+      ? rights.mayCreateIn(this.projects())
+      : rights.mayWrite(this.project());
   });
   protected readonly anyWritable = computed(
     () => this.rights().manage || this.rows().some((secret) => this.rights().mayWrite(secret)),
@@ -75,6 +84,12 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
   }
 
   protected async load({ organizationId, projectId }: Params): Promise<SecretRow[]> {
+    const round = this.round() + 1;
+    this.round.set(round);
+    if (this.organizationShown() !== organizationId) {
+      this.organizationShown.set(organizationId);
+      this.projects.set([]);
+    }
     if (this.project()?.id !== projectId) {
       this.project.set(undefined);
     }
@@ -86,7 +101,9 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
         manage ? [] : getProjects().catch((): SmProject[] => []),
         this.secretsManagerService.getSecrets(organizationId),
       ]);
-      this.writableProject.set(projects.some(({ write }) => write));
+      if (round === this.round()) {
+        this.projects.set(projects);
+      }
       return secrets;
     }
     const [projects, secrets] = await Promise.all([
@@ -94,7 +111,7 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
       this.secretsManagerService.getSecrets(organizationId, projectId),
     ]);
     // By now, another project may be open
-    if (projectId === this.route.snapshot.params.projectId) {
+    if (round === this.round()) {
       this.project.set(projects.find(({ id }) => id === projectId));
     }
     return secrets;

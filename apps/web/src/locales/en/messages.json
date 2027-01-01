@@ -22460,5 +22460,26 @@
   },
   "smEventProjectAccessChanged": {
     "message": "Changed who has access to the project"
+  },
+  "smProjectRenamed": {
+    "message": "The project was renamed in the meantime, so nothing was saved. Check the name and save again."
+  },
+  "smProjectGone": {
+    "message": "The project no longer exists, so nothing was saved."
+  },
+  "smNestedInItself": {
+    "message": "A project can't be inside itself, so nothing was saved. Change the name or the project to nest under."
+  },
+  "smNameOnlySlashes": {
+    "message": "The name needs more than slashes, so nothing was saved."
+  },
+  "smAccessSavedNotRenamed": {
+    "message": "The access of members and groups was saved, but the name was not changed."
+  },
+  "smPeopleRemoved": {
+    "message": "Members or groups in this list no longer exist and were taken out, so nothing was saved. Check it and save again."
+  },
+  "smPeopleConflictNotLoaded": {
+    "message": "The access was changed meanwhile and could not be loaded again, so nothing was saved. Close this dialog and open it again."
   }
 }

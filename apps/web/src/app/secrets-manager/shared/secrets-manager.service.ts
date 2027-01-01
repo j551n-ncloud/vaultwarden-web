@@ -48,6 +48,9 @@ import {
 } from "./secrets-manager.models";
 import { visibleText } from "./visible-text";
 
+/** Asked right before a write is sent, which can be long after it was started. */
+type StillWanted = () => boolean;
+
 /** The server refuses more at once. */
 const MAX_IDS = 500;
 
@@ -101,6 +104,11 @@ export class SecretsManagerService {
 
   private readonly projectsChanged$ = new Subject<void>();
 
+  /** The projects in the navigation, when somebody else changed the access to them. */
+  reloadProjects() {
+    this.projectsChanged$.next();
+  }
+
   // Projects
 
   /** Again after each change made here. Nothing while they can't be loaded, the page with the projects shows why. */
@@ -119,18 +127,27 @@ export class SecretsManagerService {
   }
 
   /** Returns the id of the new project. */
-  async createProject(organizationId: string, name: string): Promise<string> {
+  async createProject(
+    organizationId: string,
+    name: string,
+    stillWanted?: StillWanted,
+  ): Promise<string> {
     const key = await this.organizationKey(organizationId);
-    const { id } = await this.send("POST", `/organizations/${organizationId}/projects`, {
-      name: await this.encrypt(name, key),
-    });
+    const { id } = await this.send(
+      "POST",
+      `/organizations/${organizationId}/projects`,
+      { name: await this.encrypt(name, key) },
+      true,
+      stillWanted,
+    );
     this.projectsChanged$.next();
     return id;
   }
 
-  async renameProject(project: SmProject, name: string): Promise<void> {
+  async renameProject(project: SmProject, name: string, stillWanted?: StillWanted): Promise<void> {
     const key = await this.organizationKey(project.organizationId);
-    await this.send("PUT", `/projects/${project.id}`, { name: await this.encrypt(name, key) });
+    const body = { name: await this.encrypt(name, key) };
+    await this.send("PUT", `/projects/${project.id}`, body, true, stillWanted);
     this.projectsChanged$.next();
   }
 
@@ -173,16 +190,23 @@ export class SecretsManagerService {
     projectId: string,
     access: SmPersonAccess[],
     lastKnownAccessVersion?: string,
+    stillWanted?: StillWanted,
   ): Promise<string> {
     const requests = (type: SmPersonAccess["type"]) =>
       access
         .filter((item) => item.type === type)
         .map(({ id, write }) => ({ grantedId: id, read: true, write }));
-    const { accessVersion } = await this.send("PUT", `/projects/${projectId}/granted-policies`, {
-      userGrantedPolicyRequests: requests("member"),
-      groupGrantedPolicyRequests: requests("group"),
-      ...(lastKnownAccessVersion !== undefined && { lastKnownAccessVersion }),
-    });
+    const { accessVersion } = await this.send(
+      "PUT",
+      `/projects/${projectId}/granted-policies`,
+      {
+        userGrantedPolicyRequests: requests("member"),
+        groupGrantedPolicyRequests: requests("group"),
+        ...(lastKnownAccessVersion !== undefined && { lastKnownAccessVersion }),
+      },
+      true,
+      stillWanted,
+    );
     return accessVersion;
   }
 
@@ -380,11 +404,14 @@ export class SecretsManagerService {
     access: SmProjectAccess[],
     mayChangeVault: boolean,
     lastKnownAccessVersion: string,
+    stillWanted?: StillWanted,
   ): Promise<string> {
     const { accessVersion } = await this.send(
       "PUT",
       `/service-accounts/${account.id}/granted-policies`,
       { ...this.toAccessRequest(access), mayChangeVault, lastKnownAccessVersion },
+      true,
+      stillWanted,
     );
     return accessVersion;
   }
@@ -476,10 +503,15 @@ export class SecretsManagerService {
     path: string,
     body: unknown = null,
     hasResponse = true,
+    stillWanted?: StillWanted,
   ): Promise<any> {
     const userId = await firstValueFrom(this.accountService.activeAccount$.pipe(getUserId));
     // Refreshes the token first when it is about to run out
     const token = await this.apiService.getActiveBearerToken(userId);
+    // Nothing is waited for between this and the request
+    if (stillWanted?.() === false) {
+      throw new Error("The write is not wanted anymore");
+    }
     return this.apiService.send(method, path, body, false, hasResponse, null, (headers) =>
       headers.set("Authorization", `Bearer ${token}`),
     );

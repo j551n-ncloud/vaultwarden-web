@@ -1,4 +1,5 @@
 import { TestBed } from "@angular/core/testing";
+import { Validators } from "@angular/forms";
 import { mock } from "jest-mock-extended";
 import { BehaviorSubject, of } from "rxjs";
 
@@ -63,7 +64,13 @@ describe("secret dialog", () => {
   beforeEach(() => (admin = true));
 
   /** Without the template, only what it would call. */
-  async function open(secret?: Partial<SmSecret>, projects: SmProject[] = [], projectId?: string) {
+  async function open(
+    secret?: Partial<SmSecret>,
+    projects: SmProject[] = [],
+    projectId?: string,
+    /** The secret never arrives. */
+    stuck = false,
+  ) {
     secretsManagerService.getProjects.mockResolvedValue([...projects]);
     secretsManagerService.getSecret.mockResolvedValue({
       id: "s1",
@@ -75,6 +82,9 @@ describe("secret dialog", () => {
       link: null,
       ...secret,
     } as SmSecret);
+    if (stuck) {
+      secretsManagerService.getSecret.mockReturnValue(new Promise(() => {}));
+    }
     TestBed.configureTestingModule({
       providers: [
         {
@@ -254,15 +264,29 @@ describe("secret dialog", () => {
     it.each([{ write: false }, { write: true, connected: true }])(
       "is read only and saves nothing with %j",
       async (changes) => {
-        const dialog = await openAsMember({ originalName: "NAME", ...changes });
+        // With a project, so that the form is valid and only being read only stops the save
+        const dialog = await openAsMember({
+          originalName: "NAME",
+          project: { id: "p1", name: "Apps" },
+          ...changes,
+        });
         dialog.form.controls.value.setValue("other");
 
         await dialog.submit();
 
         expect(dialog.readOnly()).toBe(true);
+        expect(dialog.form.valid).toBe(true);
+        expect(dialog.form.controls.name.hasValidator(Validators.required)).toBe(false);
         expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
       },
     );
+
+    it("is read only while the secret is loading", async () => {
+      admin = false;
+      const dialog = await open({}, [], undefined, true);
+
+      expect(dialog.readOnly()).toBe(true);
+    });
 
     it("offers only projects with write, and none of the vault", async () => {
       const dialog = await openAsMember(undefined, [apps, logs], "p2");

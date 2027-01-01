@@ -19,7 +19,16 @@ export class SmNamesService {
   private readonly secretsManagerService = inject(SecretsManagerService);
   private readonly groupApiService = inject(GroupApiService);
 
+  /**
+   * The names of members and groups come from official paths, which log the user out when they refuse. So first a path
+   * of the Secrets Manager has to say that the user still is an Owner or Admin, since the profile can be behind.
+   */
+  private async ownerOrAdmin(organizationId: string): Promise<void> {
+    await this.secretsManagerService.getMachineAccounts(organizationId);
+  }
+
   async members(organizationId: string): Promise<SmMemberNames> {
+    await this.ownerOrAdmin(organizationId);
     const { data } = await this.organizationUserApiService.getAllMiniUserDetails(organizationId);
     const names = data.map(({ id, userId, name, email }) => ({
       id,
@@ -32,14 +41,16 @@ export class SmNamesService {
     };
   }
 
-  /**
-   * Members and groups to choose from, by id. With the email, since names can be equal. Only for Owners and Admins:
-   * these are official paths, which log anybody else out.
-   */
+  /** Members and groups to choose from, by id. With the email, since names can be equal. */
   async people(
     organizationId: string,
     withGroups: boolean,
+    stillWanted?: () => boolean,
   ): Promise<{ members: Map<string, string>; groups: Map<string, string> }> {
+    await this.ownerOrAdmin(organizationId);
+    if (stillWanted?.() === false) {
+      throw new Error("The names are not wanted anymore");
+    }
     const [{ data }, groups] = await Promise.all([
       this.organizationUserApiService.getAllMiniUserDetails(organizationId),
       withGroups ? this.groupApiService.getAll(organizationId) : [],

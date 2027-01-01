@@ -54,6 +54,8 @@ export class ProjectAccess {
     private readonly withGroups: boolean,
     private readonly secretsManagerService: SecretsManagerService,
     private readonly smNamesService: SmNamesService,
+    /** The dialog is gone, then nothing more is asked for or sent. */
+    private readonly closed: () => boolean,
   ) {}
 
   /** Never throws: without it, the rest of the dialog still works. */
@@ -110,6 +112,18 @@ export class ProjectAccess {
       return false;
     }
     const shown = this.names();
+    // Those who are gone can't get access, and the server would refuse the whole list with them
+    const gone = new Set(
+      this.access()
+        .filter(({ type, id }) => namesOf(shown, type).has(id) && !namesOf(names, type).has(id))
+        .map(({ id }) => id),
+    );
+    if (gone.size > 0) {
+      this.names.set(names);
+      this.access.update((access) => access.filter(({ id }) => !gone.has(id)));
+      this.notice.set("smPeopleRemoved");
+      return false;
+    }
     const renamed = this.access().some(
       ({ type, id }) => namesOf(names, type).get(id) !== namesOf(shown, type).get(id),
     );
@@ -125,34 +139,74 @@ export class ProjectAccess {
     if (!this.changed()) {
       return true;
     }
+    if (this.projectId == null) {
+      await this.readNewProject(projectId);
+    }
     try {
       this.version = await this.secretsManagerService.setPeopleAccess(
         projectId,
         this.access(),
         this.version,
+        () => !this.closed(),
       );
     } catch (error) {
-      if (!(error instanceof ErrorResponse && error.statusCode === 409)) {
+      const conflict = error instanceof ErrorResponse && error.statusCode === 409;
+      // A new project has nothing to show again, the user is told that nobody got access
+      if (!conflict || this.projectId == null) {
         throw error;
       }
-      const { list, names } = await this.read();
-      this.conflict(list!, names);
+      await this.showConflict();
       return false;
     }
     this.changed.set(false);
     return true;
   }
 
+  /**
+   * The first write of a new project gets the version of the empty list, so that it is refused when somebody else gives
+   * access first. It throws when somebody already did.
+   */
+  private async readNewProject(projectId: string) {
+    this.stopWhenClosed();
+    const { access, version } = await this.secretsManagerService.getPeopleAccess(projectId);
+    if (access.length > 0) {
+      throw new Error("Somebody else gave access to the new project");
+    }
+    this.version = version;
+  }
+
+  private async showConflict() {
+    try {
+      const { list, names } = await this.read();
+      this.conflict(list!, names);
+    } catch {
+      // The rows are out of date, so they must not look current
+      this.access.set([]);
+      this.changed.set(false);
+      this.failed.set(true);
+      this.notice.set("smPeopleConflictNotLoaded");
+    }
+  }
+
+  private stopWhenClosed() {
+    if (this.closed()) {
+      throw new Error("The dialog was closed");
+    }
+  }
+
   private async read() {
+    this.stopWhenClosed();
+    // Refused to everybody but Owners and Admins, like the first request for the names
     const list =
       this.projectId == null
         ? null
         : await this.secretsManagerService.getPeopleAccess(this.projectId);
-    if (list == null) {
-      // Refused to everybody but Owners and Admins
-      await this.secretsManagerService.getMachineAccounts(this.organizationId);
-    }
-    const names = await this.smNamesService.people(this.organizationId, this.withGroups);
+    this.stopWhenClosed();
+    const names = await this.smNamesService.people(
+      this.organizationId,
+      this.withGroups,
+      () => !this.closed(),
+    );
     return { list, names };
   }
 

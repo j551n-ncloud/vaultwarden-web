@@ -1,11 +1,14 @@
 import { TestBed } from "@angular/core/testing";
 import { ActivatedRoute, Router } from "@angular/router";
 import { mock } from "jest-mock-extended";
-import { BehaviorSubject, of } from "rxjs";
+import { BehaviorSubject, EMPTY, of } from "rxjs";
 
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
+import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
+import { DialogService } from "@bitwarden/components";
 
 import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { SmRights, SmRightsService } from "../shared/sm-rights";
@@ -23,11 +26,14 @@ const organization = (changes = {}) => ({
 
 describe("secrets manager layout", () => {
   const router = mock<Router>();
+  const dialogService = mock<DialogService>();
   let organizations: BehaviorSubject<unknown[]>;
+  let status: BehaviorSubject<AuthenticationStatus>;
 
   beforeEach(() => {
     jest.resetAllMocks();
     organizations = new BehaviorSubject<unknown[]>([organization()]);
+    status = new BehaviorSubject<AuthenticationStatus>(AuthenticationStatus.Unlocked);
   });
 
   async function open(admin: boolean) {
@@ -36,13 +42,18 @@ describe("secrets manager layout", () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
+        { provide: AuthService, useValue: { authStatusFor$: () => status } },
+        { provide: DialogService, useValue: dialogService },
         { provide: ActivatedRoute, useValue: { params: of({ organizationId: "o1" }) } },
         { provide: I18nService, useValue: { t: (key: string) => key } },
         { provide: OrganizationService, useValue: { organizations$: () => organizations } },
         { provide: Router, useValue: router },
         { provide: SecretsManagerService, useValue: secretsManagerService },
         { provide: SecretSyncPromptService, useValue: mock<SecretSyncPromptService>() },
-        { provide: SmRightsService, useValue: { rights$: () => of(new SmRights(admin)) } },
+        {
+          provide: SmRightsService,
+          useValue: { rights$: () => of(new SmRights(admin)), changes$: () => EMPTY },
+        },
       ],
     });
     renderTemplateOf(SecretsManagerLayoutComponent);
@@ -68,13 +79,36 @@ describe("secrets manager layout", () => {
     expect(routes()).toEqual(["secrets", "projects", "machine-accounts", "events", "trash"]);
   });
 
-  it("leaves when the last access is taken away, but not while the organizations are gone", async () => {
+  it("leaves and closes dialogs when the last access is taken away", async () => {
     await open(false);
-    organizations.next([]);
-    expect(router.navigate).not.toHaveBeenCalled();
 
     organizations.next([organization({ canAccessSecretsManager: false })]);
 
+    expect(dialogService.closeAll).toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(["/vault"]);
+  });
+
+  it("leaves when the membership is removed, but not while locked", async () => {
+    await open(false);
+    status.next(AuthenticationStatus.Locked);
+    organizations.next([]);
+    expect(router.navigate).not.toHaveBeenCalled();
+
+    status.next(AuthenticationStatus.Unlocked);
+
+    expect(router.navigate).toHaveBeenCalledWith(["/vault"]);
+  });
+
+  it.each(["machine-accounts", "events"])("leaves %s after a demotion", async (page) => {
+    Object.defineProperty(router, "url", { value: `/sm/o1/${page}`, configurable: true });
+    organizations.next([organization({ isAdmin: true })]);
+    await open(true);
+    expect(router.navigate).not.toHaveBeenCalled();
+
+    organizations.next([organization({ isAdmin: false })]);
+
+    expect(dialogService.closeAll).toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalledWith(["/sm", "o1", "secrets"]);
+    Object.defineProperty(router, "url", { value: "", configurable: true });
   });
 });

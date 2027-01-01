@@ -92,3 +92,11 @@ describe("joinName and splitName", () => {
     expect(splitName(name, projects)).toEqual({ parent: undefined, rest: name });
   });
 });
+
+describe("splitName with a rest which could not be typed", () => {
+  const projects = [{ originalName: "Apps" }];
+
+  it.each(["Apps/   ", "Apps/ /"])("keeps %j whole", (name) => {
+    expect(splitName(name, projects)).toEqual({ parent: undefined, rest: name });
+  });
+});

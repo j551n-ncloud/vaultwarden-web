@@ -90,10 +90,13 @@ export class SecretDialogComponent {
   protected readonly secret = signal<SmSecret | undefined>(undefined);
   protected readonly valueShown = signal(false);
   protected readonly rights = signal(NO_RIGHTS);
-  /** A member with read only, or with a connected secret. Never a new secret. */
+  /**
+   * A member with read only, or with a connected secret, and every existing secret until it is known what may be done
+   * with it. Never a new secret.
+   */
   protected readonly readOnly = computed(() => {
     const secret = this.secret();
-    return secret != null && !this.rights().mayWrite(secret);
+    return this.data.secretId != null && (secret == null || !this.rights().mayWrite(secret));
   });
   protected readonly damaged = computed(() => {
     const secret = this.secret();
@@ -217,6 +220,13 @@ export class SecretDialogComponent {
         if (secret.value == null) {
           value.clearValidators();
           value.updateValueAndValidity();
+        }
+        // Nothing to fill in, so no field is marked as required
+        if (this.readOnly()) {
+          for (const control of [name, value, this.form.controls.projectId]) {
+            control.clearValidators();
+            control.updateValueAndValidity();
+          }
         }
       } else if (offered.every(({ id }) => id !== this.form.value.projectId)) {
         this.form.controls.projectId.setValue(null);

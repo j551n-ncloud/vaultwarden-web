@@ -7,12 +7,17 @@
 >
   <span bitDialogTitle>
     {{ (data.project ? "editProject" : "newProject") | i18n }}
-    @if (data.project) {
-      <span class="tw-text-sm tw-normal-case tw-text-muted">{{ data.project.name }}</span>
+    @if (current(); as project) {
+      <span class="tw-text-sm tw-normal-case tw-text-muted">{{ project.name }}</span>
     }
   </span>
   <div bitDialogContent>
-    <bit-tab-group [selectedIndex]="tab()" (selectedIndexChange)="tab.set($event)">
+    <div aria-live="polite">
+      @if (notice(); as key) {
+        <p>{{ key | i18n }}</p>
+      }
+    </div>
+    <bit-tab-group [selectedIndex]="tab()" (selectedIndexChange)="selectTab($event)">
       <bit-tab [label]="'smProjectInfo' | i18n">
         <bit-form-field>
           <bit-label>{{ "name" | i18n }}</bit-label>
@@ -84,7 +89,7 @@
               [ariaLabel]="'loading' | i18n"
             ></bit-icon>
           } @else if (people.failed()) {
-            <p>{{ "smPeopleAccessNotLoaded" | i18n }}</p>
+            <p role="alert">{{ people.notice() ?? "smPeopleAccessNotLoaded" | i18n }}</p>
           } @else {
             <p>{{ "smAccessValuesHint" | i18n }}</p>
             @if (people.notice(); as notice) {

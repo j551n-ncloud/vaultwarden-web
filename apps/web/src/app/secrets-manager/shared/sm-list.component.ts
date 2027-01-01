@@ -91,6 +91,14 @@ export abstract class SmListComponent<T extends Row> implements OnInit {
         this.state.set("loaded");
       });
 
+    // The access to projects can change while the page is open
+    this.route.params
+      .pipe(
+        switchMap(({ organizationId }) => this.rightsService.changes$(organizationId)),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe(() => this.refresh());
+
     // The event log links to `?search=<id>`
     combineLatest([this.route.queryParamMap, this.route.params])
       .pipe(takeUntilDestroyed(this.destroyRef))

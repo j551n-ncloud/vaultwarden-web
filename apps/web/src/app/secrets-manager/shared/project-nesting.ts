@@ -38,8 +38,12 @@ export function splitName<T extends { originalName: string | null }>(
   projects: T[],
 ): { parent: T | undefined; rest: string } {
   const parent = findParent(name, projects);
-  return {
-    parent,
-    rest: parent ? trimSlashes(name).slice(trimSlashes(parent.originalName!).length + 1) : name,
-  };
+  if (parent != null) {
+    const rest = trimSlashes(name).slice(trimSlashes(parent.originalName!).length + 1);
+    // Otherwise it could not be typed into the field again
+    if (/[^/\s]/.test(rest)) {
+      return { parent, rest };
+    }
+  }
+  return { parent: undefined, rest: name };
 }
