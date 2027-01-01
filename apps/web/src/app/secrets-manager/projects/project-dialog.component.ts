@@ -24,6 +24,7 @@ import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { smDialog } from "../shared/sm-dialogs";
 import { SmNamesService } from "../shared/sm-names.service";
 import { SmRights, SmRightsService } from "../shared/sm-rights";
+import { visibleText } from "../shared/visible-text";
 
 import { ProjectAccess } from "./project-access";
 
@@ -62,9 +63,26 @@ interface Inheritance {
   parentName: string | null;
 }
 
+/** A machine account which did not get access, and the text key which says why. */
+interface NotGiven {
+  account: SmMachineAccount;
+  reason: string;
+}
+
+/** Something is not as it was shown. */
+class Difference extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
+
 interface Outcome {
   /** Machine accounts which did not get access. */
   failed: SmMachineAccount[];
+  /** Set when a difference stopped it: the dialog stays and names these. */
+  stopped?: NotGiven[];
+  /** The project as it is saved now. */
+  saved?: { id: string; name: string };
   unchecked: SmMachineAccount[];
   /** The text which says why nobody got access. */
   skipped?: "smAccessNotLoaded" | "smAccessParentChanged";
@@ -139,6 +157,7 @@ export class ProjectDialogComponent {
   protected readonly rights = signal<SmRights | null>(null);
   protected readonly people = signal<ProjectAccess | null>(null);
   protected readonly parentChanged = signal(false);
+  protected readonly notGiven = signal<NotGiven[]>([]);
   /** Why the last save stopped, as a text key. */
   protected readonly notice = signal<string | null>(null);
   /** An existing project is only shown once its name could be split. */
@@ -170,7 +189,7 @@ export class ProjectDialogComponent {
   /** The machine accounts which a new project with this name takes over from its parent. */
   protected readonly inheriting = computed(() => {
     const lists = this.preview();
-    if (this.data.project || lists == null) {
+    if (this.current() || lists == null) {
       return [];
     }
     return recipientsOf(lists, this.fullName(this.name(), this.parentId())).recipients;
@@ -342,6 +361,7 @@ export class ProjectDialogComponent {
     this.listChanged.set(false);
     this.parentChanged.set(false);
     this.notice.set(null);
+    this.notGiven.set([]);
     let outcome: Outcome | undefined;
     // Waiting happens in here, so that the dialog can't be cancelled meanwhile
     await this.guard.save(async () => {
@@ -361,6 +381,9 @@ export class ProjectDialogComponent {
           return;
         }
         outcome = project ? await this.update(project, name) : await this.create(name, shown);
+        if (outcome && !this.closed() && this.stays(outcome)) {
+          await this.showState(outcome);
+        }
       } catch (error) {
         // Nothing to tell anybody once the dialog is gone
         if (!this.closed()) {
@@ -373,9 +396,8 @@ export class ProjectDialogComponent {
     }
     this.toastService.showToast({
       variant: "success",
-      message: this.i18nService.t(this.data.project ? "projectSaved" : "projectCreated"),
+      message: this.i18nService.t(project ? "projectSaved" : "projectCreated"),
     });
-    // The project is saved, so the dialog closes: saving again would create it twice
     if (outcome.peopleFailed) {
       this.toastService.showToast({
         variant: "error",
@@ -404,8 +426,43 @@ export class ProjectDialogComponent {
         message: [this.i18nService.t("smAccessNotGiven"), ...outcome.failed.map((a) => a.name)],
       });
     }
-    await this.dialogRef.close(true);
+    if (!this.stays(outcome)) {
+      await this.dialogRef.close(true);
+    }
   };
+
+  /** Whether something of the save is missing which the dialog has to show. */
+  private stays({ peopleFailed, stopped }: Outcome): boolean {
+    return peopleFailed === true || stopped != null;
+  }
+
+  /** From here on the dialog edits the saved project, so that saving again does not create it twice. */
+  private async showState({ saved, stopped, peopleFailed }: Outcome) {
+    const { id, name } = saved!;
+    this.current.set({
+      ...this.current(),
+      id,
+      organizationId: this.data.organizationId,
+      name: visibleText(name),
+      originalName: name,
+    } as SmProject);
+    // What the fields say stands for this name
+    this.split.set(this.form.getRawValue());
+    this.form.markAsPristine();
+    this.notGiven.set(stopped ?? []);
+    const lists = await this.readAgain();
+    if (this.closed()) {
+      return;
+    }
+    if (lists) {
+      this.preview.set(lists);
+    }
+    if (peopleFailed) {
+      await this.people()?.attach(id);
+      this.notice.set("smPeopleNotSaved");
+    }
+    this.tab.set(peopleFailed ? ProjectTab.Access : ProjectTab.Info);
+  }
 
   private stop(notice: string) {
     this.notice.set(notice);
@@ -535,22 +592,24 @@ export class ProjectDialogComponent {
     if (this.closed()) {
       return;
     }
+    const saved = { id, name };
     if (lists == null) {
-      return { failed: [], unchecked: [], skipped: "smAccessNotLoaded", peopleFailed };
+      return { failed: [], unchecked: [], skipped: "smAccessNotLoaded", peopleFailed, saved };
     }
     const { parent, recipients } = fresh;
     if (parent == null) {
-      return { ...NOTHING_LEFT, peopleFailed };
+      return { ...NOTHING_LEFT, peopleFailed, saved };
     }
     return {
-      failed: await this.inherit(recipients, {
+      ...(await this.inherit(recipients, {
         projectId: id,
         name,
         parentId: parent.id,
         parentName: parent.originalName,
-      }),
+      })),
       unchecked: lists.unchecked,
       peopleFailed,
+      saved,
     };
   }
 
@@ -639,22 +698,22 @@ export class ProjectDialogComponent {
       name,
       fresh.projects.filter(({ id }) => id !== project.id),
     );
+    const saved = { id: project.id, name };
     // The yes was about this name inside this parent
     if (renamed?.originalName !== name || freshParent?.id !== parent.id) {
-      return { failed: [], unchecked: [], skipped: "smAccessParentChanged" };
+      const stopped = asked.map(({ account }) => ({ account, reason: "smWhyProjectChanged" }));
+      return { failed: [], unchecked: [], skipped: "smAccessParentChanged", stopped, saved };
     }
-    const now = this.missing(fresh.accounts, parent.id, project.id);
-    const recipients = asked.filter(({ account }) =>
-      now.some((item) => item.account.id === account.id),
-    );
+    // Also those who lost the parent meanwhile, so that they are named
     return {
-      failed: await this.inherit(recipients, {
+      ...(await this.inherit(asked, {
         projectId: project.id,
         name,
         parentId: parent.id,
         parentName: freshParent.originalName,
-      }),
+      })),
       unchecked: fresh.unchecked,
+      saved,
     };
   }
 
@@ -664,12 +723,23 @@ export class ProjectDialogComponent {
     return withAccessTo(accounts, parentId).filter(({ account }) => !has.has(account.id));
   }
 
-  /** One after the other. Returns the machine accounts which did not get access. */
-  private async inherit(recipients: Recipient[], to: Inheritance): Promise<SmMachineAccount[]> {
+  /**
+   * One after the other. Returns the machine accounts which did not get access, and when something is not as it was
+   * shown, none after that one is tried.
+   */
+  private async inherit(recipients: Recipient[], to: Inheritance) {
     const failed: SmMachineAccount[] = [];
+    const reasons: NotGiven[] = [];
+    let stop = false;
     for (const recipient of recipients) {
+      const { account } = recipient;
       if (this.closed()) {
         break;
+      }
+      if (stop) {
+        failed.push(account);
+        reasons.push({ account, reason: "smWhyStopped" });
+        continue;
       }
       try {
         try {
@@ -680,16 +750,21 @@ export class ProjectDialogComponent {
           }
           await this.addAccess(recipient, to);
         }
-      } catch {
-        failed.push(recipient.account);
+      } catch (error) {
+        stop = error instanceof Difference;
+        failed.push(account);
+        reasons.push({
+          account,
+          reason: error instanceof Difference ? error.reason : "smWhyFailed",
+        });
       }
     }
-    return failed;
+    return { failed, ...(stop && { stopped: reasons }) };
   }
 
   /**
-   * Reads the access again, so that nothing else changes, and the names: throws when the account, the project or its
-   * parent is not called as it was shown.
+   * Reads the access again, so that nothing else changes, and the names: throws a `Difference` when the account, the
+   * project or its parent is not called as it was shown, or the account lost the parent.
    */
   private async addAccess({ account, write }: Recipient, to: Inheritance) {
     if (this.closed()) {
@@ -701,19 +776,25 @@ export class ProjectDialogComponent {
       this.secretsManagerService.getProjects(organizationId),
       this.secretsManagerService.getMachineAccounts(organizationId),
     ]);
-    const parent = access.find((item) => item.projectId === to.parentId);
-    if (this.closed() || parent == null || access.some((item) => item.projectId === to.projectId)) {
+    // Somebody else gave it already
+    if (this.closed() || access.some((item) => item.projectId === to.projectId)) {
       return;
+    }
+    const parent = access.find((item) => item.projectId === to.parentId);
+    if (parent == null) {
+      throw new Difference("smWhyParentLost");
     }
     const others = projects.filter(({ id }) => id !== to.projectId);
     const freshParent = findParent(to.name, others);
+    if (accounts.find(({ id }) => id === account.id)?.originalName !== account.originalName) {
+      throw new Difference("smWhyAccountRenamed");
+    }
     if (
-      accounts.find(({ id }) => id === account.id)?.originalName !== account.originalName ||
       projects.find(({ id }) => id === to.projectId)?.originalName !== to.name ||
       freshParent?.id !== to.parentId ||
       freshParent.originalName !== to.parentName
     ) {
-      throw new Error("Not as it was shown");
+      throw new Difference("smWhyProjectChanged");
     }
     await this.secretsManagerService.setProjectAccess(
       account,

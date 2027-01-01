@@ -6,7 +6,7 @@
   [loading]="splitting() || guard.saving()"
 >
   <span bitDialogTitle>
-    {{ (data.project ? "editProject" : "newProject") | i18n }}
+    {{ (current() ? "editProject" : "newProject") | i18n }}
     @if (current(); as project) {
       <span class="tw-text-sm tw-normal-case tw-text-muted">{{ project.name }}</span>
     }
@@ -15,6 +15,17 @@
     <div aria-live="polite">
       @if (notice(); as key) {
         <p>{{ key | i18n }}</p>
+      }
+      @if (notGiven().length > 0) {
+        <p class="tw-mb-1">{{ "smAccessNotGiven" | i18n }}</p>
+        <ul class="tw-max-h-40 tw-list-none tw-overflow-y-auto tw-p-0">
+          @for (item of notGiven(); track item.account.id) {
+            <li class="tw-whitespace-pre-wrap tw-break-all">
+              <span class="tw-font-medium">{{ item.account.name }}</span
+              >: {{ item.reason | i18n }}
+            </li>
+          }
+        </ul>
       }
     </div>
     <bit-tab-group [selectedIndex]="tab()" (selectedIndexChange)="selectTab($event)">

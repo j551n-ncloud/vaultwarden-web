@@ -54,7 +54,7 @@ export class ProjectAccess {
   constructor(
     private readonly organizationId: string,
     /** `undefined` for a project which does not exist yet. */
-    private readonly projectId: string | undefined,
+    private projectId: string | undefined,
     private readonly withGroups: boolean,
     private readonly secretsManagerService: SecretsManagerService,
     private readonly smNamesService: SmNamesService,
@@ -174,6 +174,30 @@ export class ProjectAccess {
     this.removed.clear();
     this.changed.set(false);
     return true;
+  }
+
+  /**
+   * The new project is there, but this list could not be saved to it. From now on it is the list of that project: when
+   * the server has none, what was chosen stays for the next save, otherwise its list is shown.
+   */
+  async attach(projectId: string): Promise<void> {
+    this.projectId = projectId;
+    try {
+      const { list, names } = await this.read();
+      if (list!.access.length > 0) {
+        this.conflict(list!, names);
+        return;
+      }
+      this.names.set(names);
+      this.version = list!.version;
+      this.saved = [];
+      this.removed.clear();
+    } catch {
+      // Without its version a save could replace what somebody else gave
+      this.access.set([]);
+      this.changed.set(false);
+      this.failed.set(true);
+    }
   }
 
   /** Those who lose their access with this save, with the name which was shown. Without a known name, not named. */

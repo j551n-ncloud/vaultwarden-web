@@ -1,10 +1,11 @@
 import { ScrollingModule } from "@angular/cdk/scrolling";
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
 import { takeUntilDestroyed, toSignal } from "@angular/core/rxjs-interop";
-import { Params } from "@angular/router";
+import { Params, Router } from "@angular/router";
 import { lastValueFrom, map } from "rxjs";
 
 import { NoResults } from "@bitwarden/assets/svg";
+import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import {
   CopyClickDirective,
   ScrollLayoutDirective,
@@ -48,6 +49,10 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
   private readonly secretsManagerService = inject(SecretsManagerService);
   private readonly secretSyncPromptService = inject(SecretSyncPromptService);
 
+  private readonly router = inject(Router);
+  /** The project page which was left, so that it is said once. */
+  private leftProject: string | undefined;
+
   protected readonly emptyIcon = NoResults;
   protected readonly project = signal<SmProject | undefined>(undefined);
   protected readonly mayDiffer = mayDiffer;
@@ -83,6 +88,10 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
       .subscribe(() => this.refresh());
   }
 
+  protected override selectable(secret: SmSecretListItem): boolean {
+    return this.rights().mayWrite(secret);
+  }
+
   protected async load({ organizationId, projectId }: Params): Promise<SecretRow[]> {
     const round = this.round() + 1;
     this.round.set(round);
@@ -106,15 +115,41 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
       }
       return secrets;
     }
-    const [projects, secrets] = await Promise.all([
-      getProjects(),
-      this.secretsManagerService.getSecrets(organizationId, projectId),
-    ]);
+    let answer: [SmProject[], SmSecretListItem[]];
+    try {
+      answer = await Promise.all([
+        getProjects(),
+        this.secretsManagerService.getSecrets(organizationId, projectId),
+      ]);
+    } catch (error) {
+      if (!(error instanceof ErrorResponse && error.statusCode === 404)) {
+        throw error;
+      }
+      // The project was taken away or deleted
+      if (round === this.round() && this.owner.isOpen()) {
+        await this.leaveProject(organizationId, projectId);
+      }
+      return [];
+    }
+    const [projects, secrets] = answer;
     // By now, another project may be open
     if (round === this.round()) {
       this.project.set(projects.find(({ id }) => id === projectId));
     }
     return secrets;
+  }
+
+  private async leaveProject(organizationId: string, projectId: string) {
+    if (this.leftProject === projectId) {
+      return;
+    }
+    this.leftProject = projectId;
+    this.project.set(undefined);
+    this.toastService.showToast({
+      variant: "warning",
+      message: this.i18nService.t("smProjectPageLeft"),
+    });
+    await this.router.navigate(["/sm", organizationId, "secrets"], { replaceUrl: true });
   }
 
   protected readonly sortByProject = (a: SecretRow, b: SecretRow, _direction?: SortDirection) =>

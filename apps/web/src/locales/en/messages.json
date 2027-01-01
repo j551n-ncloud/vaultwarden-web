@@ -22532,5 +22532,41 @@
   },
   "smEventSwitched": {
     "message": "Switched the Secrets Manager on or off"
+  },
+  "smProjectPageLeft": {
+    "message": "The project was closed. You no longer have access to it, or it was deleted."
+  },
+  "smNothingChanged": {
+    "message": "Nothing was changed."
+  },
+  "smRestoreRefused": {
+    "message": "Nothing was restored. The secret is gone, or you can no longer change it."
+  },
+  "smPeopleNotSaved": {
+    "message": "The project was created, but members and groups did not get access. Check the list and save again."
+  },
+  "smWhyAccountRenamed": {
+    "message": "its name changed, or it was deleted"
+  },
+  "smWhyProjectChanged": {
+    "message": "the project or its parent changed"
+  },
+  "smWhyParentLost": {
+    "message": "it no longer has access to the parent project"
+  },
+  "smWhyStopped": {
+    "message": "not tried, the save stopped before it"
+  },
+  "smWhyFailed": {
+    "message": "the request failed"
+  },
+  "smNameSavedAccessNot": {
+    "message": "The new name was saved, but the access to projects was not."
+  },
+  "smMachineAccessChanged": {
+    "message": "Somebody else changed the access of this machine account. This is its access now. Nothing was saved."
+  },
+  "smNameSavedAccessChanged": {
+    "message": "The new name was saved. Somebody else changed the access, so it was not saved. This is the access now."
   }
 }

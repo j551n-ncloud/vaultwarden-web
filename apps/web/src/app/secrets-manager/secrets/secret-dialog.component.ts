@@ -11,7 +11,7 @@ import {
 } from "@angular/core";
 import { takeUntilDestroyed, toSignal } from "@angular/core/rxjs-interop";
 import { FormBuilder, Validators } from "@angular/forms";
-import { firstValueFrom, from, switchMap } from "rxjs";
+import { firstValueFrom, switchMap } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
@@ -30,6 +30,7 @@ import {
 import { certificateExpiry, expiryState } from "../shared/certificate-expiry";
 import { guardDialog } from "../shared/dialog-guard";
 import { notBlank } from "../shared/not-blank";
+import { rereadWithPauses } from "../shared/reread";
 import { SecretCopyService } from "../shared/secret-copy.service";
 import {
   SmLinkInput,
@@ -97,6 +98,10 @@ export class SecretDialogComponent {
   protected readonly lowered = signal(false);
   /** Says that the chosen project can't be written anymore, and another one is selected now. */
   protected readonly projectNotice = signal<string | null>(null);
+  /** The last try to read the rights failed, then no value is revealed or copied. */
+  protected readonly rightsUnknown = signal(false);
+  /** A chosen project was set back, and nothing else was chosen since. */
+  private readonly moveDropped = signal(false);
   private readonly owner = dialogOwner();
   private readonly loaded: Promise<void>;
   /**
@@ -183,9 +188,10 @@ export class SecretDialogComponent {
   constructor() {
     afterNextRender(() => this.autosize.set(true));
     // The notice is about the last choice, not about the next one
-    this.form.controls.projectId.valueChanges
-      .pipe(takeUntilDestroyed())
-      .subscribe(() => this.projectNotice.set(null));
+    this.form.controls.projectId.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.projectNotice.set(null);
+      this.moveDropped = false;
+    });
     // The field only sees what is typed into it, and its height depends on whether the text is masked
     afterRenderEffect(() => {
       this.loading();
@@ -198,10 +204,18 @@ export class SecretDialogComponent {
     this.smRightsService
       .changes$(this.data.organizationId)
       .pipe(
-        switchMap(() => from(this.readAccess())),
+        switchMap(() =>
+          rereadWithPauses(
+            () => this.readAccess(),
+            () => this.hideValue(),
+          ),
+        ),
         takeUntilDestroyed(),
       )
-      .subscribe((follow) => follow());
+      .subscribe((follow) => {
+        this.rightsUnknown.set(false);
+        follow();
+      });
   }
 
   private async load() {
@@ -300,10 +314,20 @@ export class SecretDialogComponent {
           secrets.find(({ id }) => id === secretId),
         );
     } catch (error) {
-      // Only "not found" says that something is gone. Otherwise the next sync asks again, and the server checks
-      // every write anyway
-      const gone = error instanceof ErrorResponse && error.statusCode === 404;
-      return gone ? () => this.leave() : () => {};
+      // Only "not found" says that something is gone. Otherwise it is asked again, and the server checks every write
+      // anyway
+      if (error instanceof ErrorResponse && error.statusCode === 404) {
+        return () => this.leave();
+      }
+      throw error;
+    }
+  }
+
+  /** What was typed stays. A new secret has only that. */
+  private hideValue() {
+    if (this.data.secretId) {
+      this.rightsUnknown.set(true);
+      this.valueShown.set(false);
     }
   }
 
@@ -332,6 +356,7 @@ export class SecretDialogComponent {
         this.turnReadOnly(secret, item);
       } else if (!isOffered && chosen !== own) {
         projectId.setValue(own);
+        this.moveDropped = true;
         this.projectNotice.set(this.i18nService.t("smProjectChoiceDropped", dropped));
       }
     }
@@ -458,6 +483,9 @@ export class SecretDialogComponent {
   }
 
   protected async copyValue() {
+    if (this.rightsUnknown()) {
+      return;
+    }
     const { value } = this.form.getRawValue();
     const secret = this.secret();
     const isDamaged = value === "" && secret != null && secret.value == null;
@@ -488,6 +516,8 @@ export class SecretDialogComponent {
       !this.readOnly() &&
       (target == null || this.projects().some(({ id }) => id === target));
     let saved = false;
+    // Only the move which was set back, so "edited" would be wrong
+    let nothing = false;
     await this.guard.save(async () => {
       try {
         if (secret) {
@@ -495,6 +525,8 @@ export class SecretDialogComponent {
           target = changes.projectId;
           if (Object.keys(changes).length > 0) {
             await this.secretsManagerService.updateSecret(secret, changes, wanted);
+          } else {
+            nothing = this.moveDropped;
           }
         } else {
           const input = this.form.getRawValue();
@@ -519,6 +551,14 @@ export class SecretDialogComponent {
       }
     });
     if (!saved || !this.owner.isOpen()) {
+      return;
+    }
+    if (nothing) {
+      this.toastService.showToast({
+        variant: "info",
+        message: this.i18nService.t("smNothingChanged"),
+      });
+      await this.dialogRef.close(false);
       return;
     }
     this.toastService.showToast({

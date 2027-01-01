@@ -239,6 +239,49 @@ describe("what a member sees", () => {
     expect(secretsManagerService.restoreSecrets).not.toHaveBeenCalled();
   });
 
+  it("leaves the page of a project which was taken away, once", async () => {
+    secretsManagerService.getProjects.mockResolvedValue([project("p1", true)]);
+    secretsManagerService.getSecrets.mockResolvedValue([]);
+    const page = await render(SecretsComponent, { params: { projectId: "p1" } });
+    const navigate = jest.spyOn(TestBed.inject(Router), "navigate").mockResolvedValue(true);
+
+    secretsManagerService.getSecrets.mockRejectedValue(new ErrorResponse(null, 404));
+    changes.next();
+    await page.settle();
+    changes.next();
+    await page.settle();
+
+    expect(navigate.mock.calls).toEqual([[["/sm", "o1", "secrets"], { replaceUrl: true }]]);
+    expect(TestBed.inject(ToastService).showToast).toHaveBeenCalledTimes(1);
+    expect(validationService.showError).not.toHaveBeenCalled();
+    expect(controlsOf(page.element)).not.toContain("tryAgain");
+  });
+
+  it("says when the server refuses a restore from the trash", async () => {
+    secretsManagerService.getTrash.mockResolvedValue([secret("s1", { write: true })]);
+    secretsManagerService.restoreSecrets.mockRejectedValue(new ErrorResponse(null, 404));
+    const page = await render(SmTrashComponent);
+
+    await page.component.restore([secret("s1", { write: true })]);
+
+    expect(validationService.showError).toHaveBeenCalledWith(new Error("smRestoreRefused"));
+    expect(TestBed.inject(ToastService).showToast).not.toHaveBeenCalled();
+  });
+
+  it.each([SecretsComponent, SmTrashComponent])(
+    "ticks only rows with a checkbox with select all (%#)",
+    async (component: new () => unknown) => {
+      const rows = [secret("s1", { write: true }), secret("s2")];
+      secretsManagerService.getSecrets.mockResolvedValue(rows);
+      secretsManagerService.getTrash.mockResolvedValue(rows);
+      const page = await render(component);
+
+      page.component.toggleAll({ target: { checked: true } });
+
+      expect(page.component.rows().map(({ checked }: any) => checked)).toEqual([true, false]);
+    },
+  );
+
   it("shows the new rows and controls after a sync changed the access", async () => {
     secretsManagerService.getProjects.mockResolvedValue([project("p1", true)]);
     secretsManagerService.getSecrets.mockResolvedValue([secret("s1", { write: true })]);

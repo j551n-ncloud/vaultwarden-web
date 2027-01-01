@@ -12,6 +12,9 @@
     }
   </span>
   <div bitDialogContent>
+    @if (notice(); as key) {
+      <p role="alert">{{ key | i18n }}</p>
+    }
     <bit-tab-group [selectedIndex]="tab()" (selectedIndexChange)="tab.set($event)">
       <bit-tab [label]="'general' | i18n">
         <bit-form-field>

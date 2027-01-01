@@ -10,7 +10,7 @@ import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
 import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
-import { DialogService } from "@bitwarden/components";
+import { DialogService, ToastService } from "@bitwarden/components";
 
 import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { closeSmDialogs, smDialog } from "../shared/sm-dialogs";
@@ -30,6 +30,7 @@ const organization = (changes = {}) => ({
 describe("secrets manager layout", () => {
   const router = mock<Router>();
   const dialogService = mock<DialogService>();
+  const toastService = mock<ToastService>();
   let secretsManagerService: MockProxy<SecretsManagerService>;
   let organizations: BehaviorSubject<unknown[]>;
   let status: BehaviorSubject<AuthenticationStatus>;
@@ -51,14 +52,17 @@ describe("secrets manager layout", () => {
     status = new BehaviorSubject<AuthenticationStatus>(AuthenticationStatus.Unlocked);
   });
 
-  async function open(admin: boolean) {
+  async function open(admin: boolean, writable?: boolean) {
     secretsManagerService = mock<SecretsManagerService>();
-    secretsManagerService.projects$.mockReturnValue(of([]));
+    secretsManagerService.projects$.mockReturnValue(
+      of(writable === undefined ? [] : [{ id: "p1", name: "a", write: writable } as never]),
+    );
     TestBed.configureTestingModule({
       providers: [
         { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
         { provide: AuthService, useValue: { authStatusFor$: () => status } },
         { provide: DialogService, useValue: dialogService },
+        { provide: ToastService, useValue: toastService },
         { provide: ValidationService, useValue: mock<ValidationService>() },
         { provide: ActivatedRoute, useValue: { params: of({ organizationId: "o1" }) } },
         { provide: I18nService, useValue: { t: (key: string) => key } },
@@ -84,7 +88,7 @@ describe("secrets manager layout", () => {
   }
 
   it("has no machine accounts and no event log for a member", async () => {
-    const routes = await open(false);
+    const routes = await open(false, true);
 
     expect(routes()).toEqual(["secrets", "projects", "trash"]);
   });
@@ -130,6 +134,24 @@ describe("secrets manager layout", () => {
     expect(elsewhere.close).not.toHaveBeenCalled();
     expect(dialogService.closeAll).not.toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(["/sm", "o1", "secrets"]);
+    Object.defineProperty(router, "url", { value: "", configurable: true });
+  });
+
+  it("has no trash for a member who can write no project", async () => {
+    const routes = await open(false, false);
+
+    expect(routes()).toEqual(["secrets", "projects"]);
+  });
+
+  it("says why when the last project was the open one", async () => {
+    Object.defineProperty(router, "url", { value: "/sm/o1/projects/p1", configurable: true });
+    await open(false);
+
+    organizations.next([organization({ canAccessSecretsManager: false })]);
+
+    expect(toastService.showToast.mock.calls).toEqual([
+      [{ variant: "warning", message: "smProjectPageLeft" }],
+    ]);
     Object.defineProperty(router, "url", { value: "", configurable: true });
   });
 

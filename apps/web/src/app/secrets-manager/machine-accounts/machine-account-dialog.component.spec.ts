@@ -1,6 +1,7 @@
 import { TestBed } from "@angular/core/testing";
 import { mock, mockReset } from "jest-mock-extended";
 
+import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { DIALOG_DATA, DialogRef, DialogService, ToastService } from "@bitwarden/components";
@@ -194,5 +195,43 @@ describe("machine account dialog", () => {
 
     expect(secretsManagerService.renameMachineAccount).toHaveBeenCalled();
     expect(secretsManagerService.setProjectAccess).not.toHaveBeenCalled();
+  });
+
+  it("says that only the name was saved when the access fails", async () => {
+    const dialog = await pickApps();
+    secretsManagerService.setProjectAccess.mockRejectedValue(new Error("offline"));
+    dialog.form.controls.name.setValue("deploy");
+
+    await dialog.submit();
+
+    expect(dialog.notice()).toBe("smNameSavedAccessNot");
+    expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+    expect(TestBed.inject(ValidationService).showError).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["ci", "smMachineAccessChanged"],
+    ["deploy", "smNameSavedAccessChanged"],
+  ])("shows the access of now after a conflict, and saves nothing (%s)", async (name, notice) => {
+    const dialog = await pickApps();
+    secretsManagerService.setProjectAccess.mockRejectedValue(new ErrorResponse(null, 409));
+    secretsManagerService.getProjectAccess.mockResolvedValue({
+      access: [{ projectId: "Apps/a", write: true }],
+      mayChangeVault: true,
+      version: "7",
+    });
+    dialog.form.controls.name.setValue(name);
+
+    await dialog.submit();
+
+    expect(secretsManagerService.setProjectAccess).toHaveBeenCalledTimes(1);
+    expect(dialog.access()).toEqual([{ projectId: "Apps/a", write: true }]);
+    expect(dialog.form.getRawValue().mayChangeVault).toBe(true);
+    expect(dialog.notice()).toBe(notice);
+    expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+
+    // Nothing is sent again by itself, and nothing of before
+    await dialog.submit();
+    expect(secretsManagerService.setProjectAccess).toHaveBeenCalledTimes(1);
   });
 });

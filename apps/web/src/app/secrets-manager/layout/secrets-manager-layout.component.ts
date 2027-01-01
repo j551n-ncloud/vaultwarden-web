@@ -13,11 +13,12 @@ import { getUserId } from "@bitwarden/common/auth/services/account.service";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { getById } from "@bitwarden/common/platform/misc";
-import { DialogService, NavigationModule } from "@bitwarden/components";
+import { DialogService, NavigationModule, ToastService } from "@bitwarden/components";
 import { I18nPipe } from "@bitwarden/ui-common";
 
 import { OrgSwitcherComponent } from "../../layouts/org-switcher/org-switcher.component";
 import { WebLayoutModule } from "../../layouts/web-layout.module";
+import { SmProject } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { askSm, closeSmDialogs } from "../shared/sm-dialogs";
 import { NO_RIGHTS, SmRightsService } from "../shared/sm-rights";
@@ -27,6 +28,8 @@ import { SecretSyncPromptService } from "../sync/secret-sync-prompt.service";
 import { SmOffComponent } from "./sm-off.component";
 import { SmProjectNavComponent } from "./sm-project-nav.component";
 import { toProjectTree } from "./sm-project-tree";
+
+const PROJECT_PAGE = /^\/sm\/[^/]+\/projects\//;
 
 /** The pages only for Owners and Admins, see `secrets-manager.routes.ts`. */
 const ADMIN_PAGES = /^\/sm\/[^/]+\/(machine-accounts|events)($|[/?#])/;
@@ -56,6 +59,7 @@ export class SecretsManagerLayoutComponent {
 
   private readonly dialogService = inject(DialogService);
   private readonly validationService = inject(ValidationService);
+  private readonly toastService = inject(ToastService);
 
   protected readonly logo = SecretsManagerLogo;
   protected readonly hasSmPage = hasSmPage;
@@ -90,7 +94,7 @@ export class SecretsManagerLayoutComponent {
     () => this.organization()?.type === OrganizationUserType.Owner,
   );
 
-  protected readonly projects = toSignal(
+  private readonly projectList = toSignal(
     this.organizationId$.pipe(
       switchMap((organizationId) =>
         this.accountService.activeAccount$.pipe(
@@ -103,11 +107,17 @@ export class SecretsManagerLayoutComponent {
           switchMap((on) => (on ? this.secretsManagerService.projects$(organizationId) : of([]))),
         ),
       ),
-      map((projects) =>
-        toProjectTree(projects, (a, b) => this.i18nService.collator?.compare(a, b) ?? 0),
-      ),
     ),
-    { initialValue: [] },
+    { initialValue: [] as SmProject[] },
+  );
+
+  protected readonly projects = computed(() =>
+    toProjectTree(this.projectList(), (a, b) => this.i18nService.collator?.compare(a, b) ?? 0),
+  );
+
+  /** A member who can write no project never finds anything in the trash. */
+  protected readonly hasTrash = computed(
+    () => this.rights().manage || this.projectList().some(({ write }) => write === true),
   );
 
   constructor() {
@@ -177,6 +187,13 @@ export class SecretsManagerLayoutComponent {
         }
         // Gone from the list after it was there: removed or revoked
         if (organization == null ? was != null : !organization.canAccessSecretsManager) {
+          // The last project was the open one: say why the page is gone
+          if (was && PROJECT_PAGE.test(this.router.url ?? "")) {
+            this.toastService.showToast({
+              variant: "warning",
+              message: this.i18nService.t("smProjectPageLeft"),
+            });
+          }
           before = undefined;
           closeSmDialogs(organizationId);
           void this.router.navigate(["/vault"]);

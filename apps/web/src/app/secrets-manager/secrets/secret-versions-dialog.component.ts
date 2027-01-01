@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
-import { from, switchMap } from "rxjs";
+import { switchMap } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
@@ -12,6 +12,7 @@ import { DIALOG_DATA, DialogRef, DialogService, ToastService } from "@bitwarden/
 import { PasswordRepromptService } from "@bitwarden/vault";
 
 import { SharedModule } from "../../shared";
+import { rereadWithPauses } from "../shared/reread";
 import { SecretCopyService } from "../shared/secret-copy.service";
 import { SmSecret, SmSecretListItem } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
@@ -59,6 +60,8 @@ export class SecretVersionsDialogComponent {
   private readonly entry = signal<CipherView | undefined>(undefined);
   private readonly passwordGiven = signal(false);
 
+  /** The last try to read the rights failed, then no value is revealed or copied. */
+  protected readonly rightsUnknown = signal(false);
   private readonly owner = dialogOwner();
   /** The questions about a change. Those which only read stay when write is taken away. */
   private readonly writing = dialogOwner();
@@ -69,10 +72,18 @@ export class SecretVersionsDialogComponent {
     this.smRightsService
       .changes$(this.secret.organizationId)
       .pipe(
-        switchMap(() => from(this.readAccess())),
+        switchMap(() =>
+          rereadWithPauses(
+            () => this.readAccess(),
+            () => this.hideValues(),
+          ),
+        ),
         takeUntilDestroyed(),
       )
-      .subscribe((follow) => follow());
+      .subscribe((follow) => {
+        this.rightsUnknown.set(false);
+        follow();
+      });
   }
 
   /** Asks what a member may do by now, and returns what follows from it. No value is asked for again. */
@@ -102,11 +113,18 @@ export class SecretVersionsDialogComponent {
         }
       };
     } catch (error) {
-      // Only "not found" says that something is gone. Otherwise the next sync asks again, and the server checks
-      // every write anyway
-      const gone = error instanceof ErrorResponse && error.statusCode === 404;
-      return gone ? () => this.leave() : () => {};
+      // Only "not found" says that something is gone. Otherwise it is asked again, and the server checks every write
+      // anyway
+      if (error instanceof ErrorResponse && error.statusCode === 404) {
+        return () => this.leave();
+      }
+      throw error;
     }
+  }
+
+  private hideValues() {
+    this.rightsUnknown.set(true);
+    this.rows.update((rows) => rows?.map((row) => ({ ...row, shown: false })));
   }
 
   private leave() {
@@ -204,7 +222,10 @@ export class SecretVersionsDialogComponent {
   }
 
   protected async toggle(row: HistoryRow) {
-    if (row.shown || ((await this.mayUse(row)) && this.owner.isOpen())) {
+    if (this.rightsUnknown()) {
+      return;
+    }
+    if (row.shown || ((await this.mayUse(row)) && this.owner.isOpen() && !this.rightsUnknown())) {
       row.shown = !row.shown;
       // A new array, so that the table is drawn again after the question for the master password
       this.rows.update((rows) => [...rows!]);
@@ -212,6 +233,9 @@ export class SecretVersionsDialogComponent {
   }
 
   protected async copy(row: HistoryRow) {
+    if (this.rightsUnknown()) {
+      return;
+    }
     if (row.type !== "vault" || this.passwordGiven() || (await this.mayUse(row))) {
       await this.secretCopyService.copy(
         this.secret.organizationId,
@@ -267,9 +291,21 @@ export class SecretVersionsDialogComponent {
     }
   }
 
+  private refused() {
+    this.toastService.showToast({
+      variant: "error",
+      message: this.i18nService.t("smRestoreRefused"),
+    });
+  }
+
   private async save(message: string, action: (wanted: () => boolean) => Promise<void>) {
     const wanted = () => this.owner.isOpen() && this.mayWrite();
-    if (!wanted() || this.saving()) {
+    if (this.saving() || !this.owner.isOpen()) {
+      return;
+    }
+    // Also when write was taken away while the question was open
+    if (!wanted()) {
+      this.refused();
       return;
     }
     this.saving.set(true);
@@ -277,8 +313,12 @@ export class SecretVersionsDialogComponent {
     try {
       await action(wanted);
     } catch (error) {
-      if (wanted()) {
-        this.validationService.showError(error);
+      if (this.owner.isOpen()) {
+        if (!wanted() || (error instanceof ErrorResponse && error.statusCode === 404)) {
+          this.refused();
+        } else {
+          this.validationService.showError(error);
+        }
       }
       return;
     } finally {

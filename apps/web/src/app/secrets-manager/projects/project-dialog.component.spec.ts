@@ -315,6 +315,41 @@ describe("project dialog", () => {
     expect(written()).toEqual([]);
   });
 
+  it.each([
+    ["smWhyAccountRenamed", "reader"],
+    ["smWhyParentLost", "writer"],
+  ])("stops, stays and names the accounts with the reason (%s)", async (reason, first) => {
+    const dialog = await open();
+    dialog.form.controls.name.setValue("Apps/web");
+    secretsManagerService.createProject.mockImplementation(async (_, name) => {
+      if (reason === "smWhyAccountRenamed") {
+        secretsManagerService.getMachineAccounts.mockResolvedValue([
+          { ...account("reader"), originalName: "other" },
+          account("writer"),
+        ]);
+      } else {
+        access.reader = [...access.reader];
+        access.writer = [];
+      }
+      return created(name);
+    });
+
+    await dialog.submit();
+
+    const named = dialog.notGiven().map((item: any) => [item.account.id, item.reason]);
+    expect(named).toEqual(
+      first === "reader"
+        ? [
+            ["reader", "smWhyAccountRenamed"],
+            ["writer", "smWhyStopped"],
+          ]
+        : [["writer", "smWhyParentLost"]],
+    );
+    expect(dialogRef.close).not.toHaveBeenCalled();
+    expect(dialog.current().originalName).toBe("Apps/web");
+    expect(written().map(([id]) => id)).toEqual(first === "reader" ? [] : ["reader"]);
+  });
+
   it("gives nothing when the project can't be created", async () => {
     secretsManagerService.createProject.mockRejectedValue(new Error("offline"));
     const dialog = await open();
@@ -805,6 +840,19 @@ describe("project dialog", () => {
         variant: "error",
         message: "smPeopleAccessNotGiven",
       });
+      // Stays, and says what is missing
+      expect(dialogRef.close).not.toHaveBeenCalled();
+      expect(dialog.notice()).toBe("smPeopleNotSaved");
+      expect(dialog.current().id).toBe("new");
+      expect(dialog.tab()).toBe(1);
+      expect(dialog.people().rows()).toHaveLength(2);
+
+      secretsManagerService.setPeopleAccess.mockResolvedValue("v2");
+      await dialog.submit();
+
+      expect(secretsManagerService.createProject).toHaveBeenCalledTimes(1);
+      expect(secretsManagerService.renameProject).not.toHaveBeenCalled();
+      expect(saved().at(-1)).toEqual(["new", both, "v1"]);
       expect(dialogRef.close).toHaveBeenCalledWith(true);
     });
 

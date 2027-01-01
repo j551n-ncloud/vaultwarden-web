@@ -141,7 +141,12 @@ export abstract class SmListComponent<T extends Row> implements OnInit {
 
   protected toggleAll(event: Event) {
     const checked = (event.target as HTMLInputElement).checked;
-    this.dataSource.filteredData?.forEach((row) => (row.checked = checked));
+    this.dataSource.filteredData?.forEach((row) => (row.checked = checked && this.selectable(row)));
+  }
+
+  /** Whether the row has a checkbox. */
+  protected selectable(_row: T): boolean {
+    return true;
   }
 
   /** Only those which are shown, so that nothing is deleted which the search hides. */

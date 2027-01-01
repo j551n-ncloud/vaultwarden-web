@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject } from "@angular/c
 import { Params } from "@angular/router";
 
 import { EmptyTrash } from "@bitwarden/assets/svg";
+import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { ScrollLayoutDirective, SearchModule } from "@bitwarden/components";
 
 import { HeaderModule } from "../../layouts/header/header.module";
@@ -28,6 +29,10 @@ export class SmTrashComponent extends SmListComponent<TrashRow> {
     this.rows().some((secret) => this.rights().mayWrite(secret)),
   );
 
+  protected override selectable(secret: SmSecretListItem): boolean {
+    return this.rights().mayWrite(secret);
+  }
+
   protected async load({ organizationId }: Params): Promise<TrashRow[]> {
     return await this.secretsManagerService.getTrash(organizationId);
   }
@@ -35,14 +40,29 @@ export class SmTrashComponent extends SmListComponent<TrashRow> {
   protected async restore(chosen: TrashRow[]) {
     const secrets = chosen.filter((secret) => this.rights().mayWrite(secret));
     if (secrets.length === 0) {
+      // Write was taken away after the menu was opened
+      if (chosen.length > 0) {
+        this.toastService.showToast({
+          variant: "error",
+          message: this.i18nService.t("smRestoreRefused"),
+        });
+      }
       return;
     }
     const one = secrets.length === 1;
     await this.change(async () => {
-      await this.secretsManagerService.restoreSecrets(
-        secrets[0].organizationId,
-        secrets.map(({ id }) => id),
-      );
+      try {
+        await this.secretsManagerService.restoreSecrets(
+          secrets[0].organizationId,
+          secrets.map(({ id }) => id),
+        );
+      } catch (error) {
+        // The server's text for this says nothing about a restore
+        if (error instanceof ErrorResponse && error.statusCode === 404) {
+          throw new Error(this.i18nService.t("smRestoreRefused"));
+        }
+        throw error;
+      }
       this.showSuccess(one ? "secretRestoredSuccessToast" : "secretsRestoredSuccessToast");
     });
   }

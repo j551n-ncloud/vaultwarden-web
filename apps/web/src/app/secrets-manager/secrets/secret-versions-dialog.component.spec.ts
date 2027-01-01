@@ -190,6 +190,53 @@ describe("earlier values of a secret, for a member", () => {
     },
   );
 
+  it("hides the values and asks again after a pause while the rights are not known", async () => {
+    const { component, dialogRef } = await open({ write: true });
+    jest.useFakeTimers();
+    try {
+      await component.toggle(component.rows()[0]);
+      expect(component.rows()[0].shown).toBe(true);
+      secretsManagerService.getSecrets.mockRejectedValueOnce(new Error("offline"));
+      secretsManagerService.getSecrets.mockResolvedValue([]);
+
+      synced.next();
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(component.rows()[0].shown).toBe(false);
+      await component.toggle(component.rows()[0]);
+      await component.copy(component.rows()[0]);
+      expect(component.rows()[0].shown).toBe(false);
+      expect(TestBed.inject(SecretCopyService).copy).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(2000);
+
+      expect(dialogRef.close).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("says so when the server refuses a restore", async () => {
+    const { component, dialogRef } = await open({ write: true });
+    const closed = new Subject<boolean>();
+    (TestBed.inject(DialogService).openSimpleDialogRef as jest.Mock).mockReturnValue({
+      closed,
+      close: jest.fn(),
+    });
+    secretsManagerService.restoreSecretVersion.mockRejectedValue(new ErrorResponse(null, 404));
+
+    const restoring = component.restore({ versionId: "v1" });
+    closed.next(true);
+    closed.complete();
+    await restoring;
+
+    expect(TestBed.inject(ToastService).showToast).toHaveBeenCalledWith({
+      variant: "error",
+      message: "smRestoreRefused",
+    });
+    expect(dialogRef.close).not.toHaveBeenCalled();
+  });
+
   it("closes when the reread says not found", async () => {
     const { dialogRef } = await open({ write: true });
     secretsManagerService.getSecrets.mockRejectedValue(new ErrorResponse(null, 404));

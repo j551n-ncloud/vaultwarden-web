@@ -586,6 +586,49 @@ describe("secret dialog", () => {
       },
     );
 
+    it("hides a revealed value and asks again after a pause while the rights are not known", async () => {
+      const dialog = await openAsMember();
+      jest.useFakeTimers();
+      try {
+        dialog.valueShown.set(true);
+        dialog.form.controls.value.setValue("typed");
+        secretsManagerService.getSecrets.mockRejectedValueOnce(new ErrorResponse(null, 500));
+        secretsManagerService.getSecrets.mockResolvedValue([]);
+
+        changes.next();
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(dialog.valueShown()).toBe(false);
+        expect(dialog.rightsUnknown()).toBe(true);
+        expect(dialog.form.getRawValue().value).toBe("typed");
+        expect(closed()).not.toHaveBeenCalled();
+        await dialog.copyValue();
+        expect(TestBed.inject(SecretCopyService).copy).not.toHaveBeenCalled();
+
+        // Without another sync
+        await jest.advanceTimersByTimeAsync(2000);
+
+        expect(closed()).toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("says nothing was changed when only the chosen move was set back", async () => {
+      const dialog = await openAsMember();
+      dialog.form.controls.projectId.setValue("p3");
+      await sync([item()], [apps, { ...other, write: false }]);
+
+      await dialog.submit();
+
+      expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
+      expect(TestBed.inject(ToastService).showToast).toHaveBeenCalledWith({
+        variant: "info",
+        message: "smNothingChanged",
+      });
+      expect(closed()).toHaveBeenCalledWith(false);
+    });
+
     it("closes when the reread says not found", async () => {
       await openAsMember();
       secretsManagerService.getSecrets.mockRejectedValue(new ErrorResponse(null, 404));

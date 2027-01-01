@@ -68,9 +68,9 @@ export class ProjectsComponent extends SmListComponent<ProjectRow> {
       organizationId: project?.organizationId ?? this.organizationId,
       project,
     });
-    if (await lastValueFrom(dialog.closed)) {
-      this.refresh();
-    }
+    await lastValueFrom(dialog.closed);
+    // Also when it was cancelled: the project can be saved although a part of the access could not
+    this.refresh();
   }
 
   protected async delete(projects: ProjectRow[]) {
