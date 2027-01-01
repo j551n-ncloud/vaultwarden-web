@@ -1,9 +1,11 @@
 import { inject, Injectable } from "@angular/core";
-import { firstValueFrom, Subject } from "rxjs";
+import { filter, firstValueFrom, Subject, takeUntil } from "rxjs";
 
 import { ApiService } from "@bitwarden/common/abstractions/api.service";
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
+import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
 import { getUserId } from "@bitwarden/common/auth/services/account.service";
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
@@ -24,6 +26,7 @@ import {
 } from "../shared/secrets-manager.models";
 import { SecretsManagerService, SmSwitchedOffError } from "../shared/secrets-manager.service";
 import { rightsOf } from "../shared/sm-rights";
+import { isUnlocked } from "../shared/unlocked";
 import { getVaultValue, hasVaultPlace, isReadable, setVaultValue } from "../shared/vault-value";
 
 import { mayDiffer, nextStep } from "./next-step";
@@ -71,6 +74,7 @@ const isCutOff = (error: unknown) =>
 export class SecretSyncService {
   private readonly accountService = inject(AccountService);
   private readonly apiService = inject(ApiService);
+  private readonly authService = inject(AuthService);
   private readonly cipherService = inject(CipherService);
   private readonly i18nService = inject(I18nService);
   private readonly logService = inject(LogService);
@@ -94,6 +98,9 @@ export class SecretSyncService {
     };
     const listed: SmSecretListItem[] = [];
     for (const organization of organizations) {
+      if (!(await this.isUnlocked(userId))) {
+        break;
+      }
       const { id, enabled, canAccessSecretsManager } = organization;
       if (enabled && canAccessSecretsManager && !(await this.isSwitchedOff(id, userId))) {
         try {
@@ -102,7 +109,8 @@ export class SecretSyncService {
         } catch (error) {
           // The other organizations don't depend on it
           result.complete = false;
-          if (error instanceof SmSwitchedOffError) {
+          // Locking takes the keys away while this runs, which is no fault
+          if (error instanceof SmSwitchedOffError || !(await this.isUnlocked(userId))) {
             continue;
           }
           this.logFailure("Can't sync the connected secrets of an organization", error);
@@ -131,8 +139,19 @@ export class SecretSyncService {
     if (toCompare.length === 0) {
       return;
     }
+    // Locking empties the entries, and they would never come
     const views = await firstValueFrom(
-      this.cipherService.cipherViews$(userId).pipe(filterOutNullish()),
+      this.cipherService
+        .cipherViews$(userId)
+        .pipe(
+          filterOutNullish(),
+          takeUntil(
+            this.authService
+              .authStatusFor$(userId)
+              .pipe(filter((status) => status !== AuthenticationStatus.Unlocked)),
+          ),
+        ),
+      { defaultValue: [] as CipherView[] },
     );
     // Never one of another organization, whatever the server says: its values would end up in this one
     const usable = views.filter(
@@ -148,17 +167,24 @@ export class SecretSyncService {
         continue;
       }
       // Somebody else can switch the Secrets Manager off while the secrets are synced
-      if (await this.isSwitchedOff(organizationId, userId)) {
+      if ((await this.isSwitchedOff(organizationId, userId)) || !(await this.isUnlocked(userId))) {
         return;
       }
       try {
         await this.syncSecret(organizationId, item, entry, userId, result);
       } catch (error) {
+        if (!(await this.isUnlocked(userId))) {
+          return;
+        }
         if (!isConflict(error) && !(error instanceof SmSwitchedOffError)) {
           this.logFailure(`Can't sync the connected secret ${id}`, error);
         }
       }
     }
+  }
+
+  private isUnlocked(userId: UserId) {
+    return isUnlocked(this.accountService, this.authService, userId);
   }
 
   async isSwitchedOff(organizationId: string, userId: UserId): Promise<boolean> {
@@ -234,7 +260,8 @@ export class SecretSyncService {
     // A private key can be written in another format there, then the secret gets the same text
     const written = getVaultValue(edited, secret.link);
     await this.checkUnchanged(secret, entry);
-    if (stillWanted?.() === false) {
+    // The entry is saved on a path of the password manager, which would not look
+    if (stillWanted?.() === false || !(await this.isUnlocked(userId))) {
       return;
     }
     const saved = await this.cipherService.updateWithServer(edited, userId);

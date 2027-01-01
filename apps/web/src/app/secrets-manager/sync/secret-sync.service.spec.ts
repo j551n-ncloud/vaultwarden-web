@@ -1,10 +1,12 @@
 import { TestBed } from "@angular/core/testing";
 import { mock, MockProxy } from "jest-mock-extended";
-import { of } from "rxjs";
+import { BehaviorSubject, of } from "rxjs";
 
 import { ApiService } from "@bitwarden/common/abstractions/api.service";
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
+import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { UserId } from "@bitwarden/common/types/guid";
@@ -90,6 +92,9 @@ describe("SecretSyncService", () => {
   let logService: MockProxy<LogService>;
   let secretsManagerService: MockProxy<SecretsManagerService>;
   let member: boolean;
+  let status: BehaviorSubject<AuthenticationStatus>;
+
+  const lock = () => status.next(AuthenticationStatus.Locked);
 
   const given = (secrets: SmSecret[], entries: CipherView[]) => {
     secretsManagerService.getSecrets.mockResolvedValue(secrets);
@@ -114,6 +119,7 @@ describe("SecretSyncService", () => {
     secretsManagerService = mock<SecretsManagerService>();
     const organizationService = mock<OrganizationService>();
     member = false;
+    status = new BehaviorSubject<AuthenticationStatus>(AuthenticationStatus.Unlocked);
     organizationService.organizations$.mockImplementation(() =>
       of([
         { id: "member only", enabled: true, canAccessSecretsManager: false },
@@ -125,6 +131,7 @@ describe("SecretSyncService", () => {
       providers: [
         { provide: AccountService, useValue: { activeAccount$: of({ id: userId }) } },
         { provide: ApiService, useValue: apiService },
+        { provide: AuthService, useValue: { authStatusFor$: () => status } },
         { provide: CipherService, useValue: cipherService },
         { provide: I18nService, useValue: { t: (key: string) => key } },
         { provide: LogService, useValue: logService },
@@ -440,5 +447,84 @@ describe("SecretSyncService", () => {
     expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
     expect(apiService.send).not.toHaveBeenCalled();
     expect(cipherService.cipherViews$).not.toHaveBeenCalled();
+  });
+
+  describe("locking while it runs", () => {
+    const lockedError = new Error("The key of this organization is missing");
+
+    it("reports nothing when the list fails because of it", async () => {
+      given([secretWith("old")], [entryWith("new")]);
+      secretsManagerService.getSecrets.mockImplementation(async () => {
+        lock();
+        throw lockedError;
+      });
+
+      await service.sync();
+
+      expect(logService.error).not.toHaveBeenCalled();
+    });
+
+    it("still reports an error while unlocked", async () => {
+      given([secretWith("old")], [entryWith("new")]);
+      secretsManagerService.getSecrets.mockRejectedValue(lockedError);
+
+      await service.sync();
+
+      expect(logService.error).toHaveBeenCalled();
+    });
+
+    it("asks for no value when it happens after the list", async () => {
+      given([secretWith("old")], [entryWith("new")]);
+      secretsManagerService.getSecrets.mockImplementation(async () => {
+        lock();
+        return [secretWith("old")];
+      });
+
+      await service.sync();
+
+      expect(secretsManagerService.getSecret).not.toHaveBeenCalled();
+      expect(logService.error).not.toHaveBeenCalled();
+    });
+
+    it("does not wait for entries which locking took away", async () => {
+      given([secretWith("old")], []);
+      cipherService.cipherViews$.mockImplementation(() => {
+        queueMicrotask(lock);
+        return new BehaviorSubject<any>(null);
+      });
+
+      await service.sync();
+
+      expect(secretsManagerService.getSecret).not.toHaveBeenCalled();
+      expect(logService.error).not.toHaveBeenCalled();
+    });
+
+    it("reports nothing when reading or saving a secret fails because of it", async () => {
+      given([secretWith("old")], [entryWith("new")]);
+      secretsManagerService.updateSecret.mockImplementation(async () => {
+        lock();
+        throw lockedError;
+      });
+
+      await service.sync();
+
+      expect(logService.error).not.toHaveBeenCalled();
+    });
+
+    it("does not save the entry of a question", async () => {
+      const [secret, entry] = [secretWith("rotated", { state: "secretChanged" }), entryWith("old")];
+      given([secret], [entry]);
+      const [question] = (await service.sync()).questions;
+      cipherService.get.mockResolvedValue({} as any);
+      cipherService.decrypt.mockResolvedValue(entryWith("old"));
+      apiService.getCipher.mockImplementation(async () => {
+        lock();
+        return { revisionDate: entry.revisionDate.toISOString() } as any;
+      });
+
+      await service.useSecretValue(question);
+
+      expect(cipherService.updateWithServer).not.toHaveBeenCalled();
+    });
   });
 });

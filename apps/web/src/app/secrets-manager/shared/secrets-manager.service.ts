@@ -13,6 +13,7 @@ import {
 import { ApiService } from "@bitwarden/common/abstractions/api.service";
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
 import { getUserId } from "@bitwarden/common/auth/services/account.service";
 import { EventResponse } from "@bitwarden/common/dirt/event-logs";
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
@@ -20,7 +21,7 @@ import { ListResponse } from "@bitwarden/common/models/response/list.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { Utils } from "@bitwarden/common/platform/misc/utils";
 import { SyncService } from "@bitwarden/common/platform/sync";
-import { OrganizationId } from "@bitwarden/common/types/guid";
+import { OrganizationId, UserId } from "@bitwarden/common/types/guid";
 import { OrgKey } from "@bitwarden/common/types/key";
 import { KeyService } from "@bitwarden/key-management";
 // eslint-disable-next-line no-restricted-imports
@@ -49,10 +50,14 @@ import {
   SmSecretListItem,
   SmSecretVersion,
 } from "./secrets-manager.models";
+import { isUnlocked } from "./unlocked";
 import { visibleText } from "./visible-text";
 
 /** Asked right before a write is sent, which can be long after it was started. */
 type StillWanted = () => boolean;
+
+/** The vault was locked or the user logged out, so nothing more is asked. Nobody has to be told. */
+export class SmLockedError extends Error {}
 
 /** A request which was not sent, since the Secrets Manager of its organization is off or being switched off. */
 export class SmSwitchedOffError extends Error {}
@@ -107,6 +112,7 @@ interface SecretResponse extends Omit<EntryResponse, "name"> {
 export class SecretsManagerService {
   private readonly accountService = inject(AccountService);
   private readonly apiService = inject(ApiService);
+  private readonly authService = inject(AuthService);
   private readonly encryptService = inject(EncryptService);
   private readonly i18nService = inject(I18nService);
   private readonly keyGenerationService = inject(KeyGenerationService);
@@ -608,6 +614,8 @@ export class SecretsManagerService {
     organizationId = ORGANIZATION_PATH.exec(path)?.slice(1).find(Boolean),
   ): Promise<any> {
     const userId = await firstValueFrom(this.accountService.activeAccount$.pipe(getUserId));
+    // Refreshing the token is a request too
+    await this.checkUnlocked(userId);
     // Refreshes the token first when it is about to run out
     const token = await this.apiService.getActiveBearerToken(userId);
     // Also for a caller which started before the switch, or a page which is about to go away
@@ -616,6 +624,7 @@ export class SecretsManagerService {
       (await this.organizations()).some(
         ({ id, useSecretsManager }) => id === organizationId && useSecretsManager === false,
       );
+    await this.checkUnlocked(userId);
     // Nothing is waited for between this and the request
     if (off || (organizationId != null && this.switchingOff.has(organizationId))) {
       throw new SmSwitchedOffError(this.i18nService.t("smOffTitle"));
@@ -655,6 +664,8 @@ export class SecretsManagerService {
         if (on.length === 0) {
           return;
         }
+        const userId = await firstValueFrom(this.accountService.activeAccount$.pipe(getUserId));
+        await this.checkUnlocked(userId);
         const { organizations } = await this.apiService.getProfile();
         const off = organizations.filter(({ useSecretsManager }) => !useSecretsManager);
         if (on.some(({ id }) => off.some((other) => other.id === id))) {
@@ -667,6 +678,12 @@ export class SecretsManagerService {
       }
     })();
     await this.lookingForSwitch;
+  }
+
+  private async checkUnlocked(userId: UserId) {
+    if (!(await isUnlocked(this.accountService, this.authService, userId))) {
+      throw new SmLockedError();
+    }
   }
 
   private async organizations() {

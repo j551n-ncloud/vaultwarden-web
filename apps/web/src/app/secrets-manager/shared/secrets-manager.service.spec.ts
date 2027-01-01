@@ -1,10 +1,12 @@
 import { TestBed } from "@angular/core/testing";
 import { mock, MockProxy } from "jest-mock-extended";
-import { of } from "rxjs";
+import { BehaviorSubject, of } from "rxjs";
 
 import { ApiService } from "@bitwarden/common/abstractions/api.service";
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
+import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { SyncService } from "@bitwarden/common/platform/sync";
@@ -13,7 +15,11 @@ import { KeyService } from "@bitwarden/key-management";
 import { EncryptService, KeyGenerationService } from "@bitwarden/legacy-crypto";
 
 import { SmSecretListItem } from "./secrets-manager.models";
-import { SecretsManagerService, SmSwitchedOffError } from "./secrets-manager.service";
+import {
+  SecretsManagerService,
+  SmLockedError,
+  SmSwitchedOffError,
+} from "./secrets-manager.service";
 
 // A throwaway certificate made for this test
 const CERTIFICATE = `-----BEGIN CERTIFICATE-----
@@ -40,10 +46,12 @@ describe("SecretsManagerService", () => {
   let apiService: MockProxy<ApiService>;
   let syncService: MockProxy<SyncService>;
   let organizations: { id: string; useSecretsManager: boolean }[];
+  let status: BehaviorSubject<AuthenticationStatus>;
 
   beforeEach(() => {
     apiService = mock<ApiService>();
     syncService = mock<SyncService>();
+    status = new BehaviorSubject<AuthenticationStatus>(AuthenticationStatus.Unlocked);
     organizations = [{ id: "o1", useSecretsManager: true }];
     const keyService = mock<KeyService>();
     keyService.orgKeys$.mockReturnValue(of({ o1: {} } as any));
@@ -57,6 +65,7 @@ describe("SecretsManagerService", () => {
       providers: [
         { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
         { provide: ApiService, useValue: apiService },
+        { provide: AuthService, useValue: { authStatusFor$: () => status } },
         { provide: EncryptService, useValue: encryptService },
         { provide: I18nService, useValue: { t: (key: string) => key } },
         { provide: KeyGenerationService, useValue: mock<KeyGenerationService>() },
@@ -375,6 +384,29 @@ describe("SecretsManagerService", () => {
     token!("token");
 
     await expect(writing).rejects.toThrow();
+    expect(apiService.send).not.toHaveBeenCalled();
+  });
+
+  it.each([AuthenticationStatus.Locked, AuthenticationStatus.LoggedOut])(
+    "asks for nothing, not even a token, once the user is not unlocked (%s)",
+    async (now) => {
+      status.next(now);
+
+      await expect(service.getSecrets("o1")).rejects.toBeInstanceOf(SmLockedError);
+
+      expect(apiService.getActiveBearerToken).not.toHaveBeenCalled();
+      expect(apiService.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends nothing when the vault was locked while the token was refreshed", async () => {
+    apiService.getActiveBearerToken.mockImplementation(async () => {
+      status.next(AuthenticationStatus.Locked);
+      return "token";
+    });
+
+    await expect(service.getSecrets("o1")).rejects.toBeInstanceOf(SmLockedError);
+
     expect(apiService.send).not.toHaveBeenCalled();
   });
 });

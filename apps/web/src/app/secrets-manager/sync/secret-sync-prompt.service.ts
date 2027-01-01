@@ -125,6 +125,10 @@ export class SecretSyncPromptService {
         }
         const result = await this.secretSyncService.sync();
         const { updated, questions } = result;
+        // Not the names of somebody who has locked or logged out meanwhile
+        if (this.unlockedUserId !== runningFor) {
+          return;
+        }
         this.showUpdated(updated);
         this.warnAboutExpiring(result);
         // One after the other, and with the values as they are then
@@ -137,7 +141,11 @@ export class SecretSyncPromptService {
             return;
           }
           // Also the Secrets Manager could have been switched off while waiting
-          if (await this.isOff(question)) {
+          const off = await this.isOff(question);
+          if (this.unlockedUserId !== question.userId) {
+            return;
+          }
+          if (off) {
             continue;
           }
           const answered = await openSecretSyncDialog(this.dialogService, question);

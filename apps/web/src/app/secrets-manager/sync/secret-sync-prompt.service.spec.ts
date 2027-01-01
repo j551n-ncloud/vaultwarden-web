@@ -280,4 +280,25 @@ describe("SecretSyncPromptService", () => {
       expect(warnings()).toHaveLength(0);
     });
   });
+
+  it("doesn't ask when the vault was locked while it looked at the switch", async () => {
+    secretSyncService.sync.mockResolvedValueOnce({ ...nothing, questions: [question("a")] });
+    secretSyncService.isSwitchedOff.mockImplementation(async () => {
+      status$.next(AuthenticationStatus.Locked);
+      return false;
+    });
+    service.start();
+    await wait();
+    expect(dialogService.open).not.toHaveBeenCalled();
+  });
+
+  it("names no updated secrets after locking", async () => {
+    secretSyncService.sync.mockImplementation(async () => {
+      status$.next(AuthenticationStatus.Locked);
+      return { ...nothing, updated: ["A"] };
+    });
+    service.start();
+    await wait();
+    expect(toastService.showToast).not.toHaveBeenCalled();
+  });
 });
