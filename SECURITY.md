@@ -1,21 +1,37 @@
-Bitwarden believes that working with security researchers across the globe is crucial to keeping our users safe. If you believe you've found a security issue in our product or service, we encourage you to please submit a report through our [HackerOne Program](https://hackerone.com/bitwarden/). We welcome working with you to resolve the issue promptly. Thanks in advance!
+# Security
 
-# Disclosure Policy
+This repository is an unofficial fork of [vw_web_builds](https://github.com/vaultwarden/vw_web_builds), the web vault of Vaultwarden.
+vw_web_builds is a changed version of the Bitwarden web client. This fork adds the pages of a Secrets Manager.
+One person maintains it.
+It is not associated with Vaultwarden, Bitwarden or Bitwarden, Inc.
 
-- Let us know as soon as possible upon discovery of a potential security issue, and we'll make every effort to quickly resolve the issue.
-- Provide us a reasonable amount of time to resolve the issue before any disclosure to the public or a third-party. We may publicly disclose the issue before resolving it, if appropriate.
-- Make a good faith effort to avoid privacy violations, destruction of data, and interruption or degradation of our service. Only interact with accounts you own or with explicit permission of the account holder.
-- If you would like to encrypt your report, please use the PGP key with long ID `0xDE6887086F892325FEC04CC0D847525B6931381F` (available in the public keyserver pool).
+## Report a security problem
 
-While researching, we'd like to ask you to refrain from:
+Do not send a report about the Secrets Manager pages, or about other changes of this fork, to Vaultwarden or to Bitwarden.
+Report it here:
 
-- Denial of service
-- Spamming
-- Social engineering (including phishing) of Bitwarden staff or contractors
-- Any physical attempts against Bitwarden property or data centers
+1. Open the **Security** tab of this repository on GitHub.
+2. Select **Report a vulnerability**.
 
-# We want to help you!
+If GitHub does not show this button, do these steps:
 
-If you have something that you feel is close to exploitation, or if you'd like some information regarding the internal API, or generally have any questions regarding the app that would help in your efforts, please email us at https://bitwarden.com/contact and ask for that information. As stated above, Bitwarden wants to help you find issues, and is more than willing to help.
+1. Open an issue in [vaultwarden-sm-tools](https://github.com/j551n-ncloud/vaultwarden-sm-tools/issues).
+2. Write only "Please contact me about a security problem".
 
-Thank you for helping keep Bitwarden and our users safe!
+CAUTION: Issues are public. Do not write any details of the problem in an issue.
+
+## What to expect
+
+- One maintainer reads the reports, on a best effort basis.
+- There is no promised time for an answer or for a correction.
+- There is no bounty.
+
+Test only on servers that you run yourself, with your own test data.
+
+## Problems in the original projects
+
+If the problem also exists in the official Bitwarden web client, report it to Bitwarden.
+Follow the [security policy of Bitwarden](https://github.com/bitwarden/clients/blob/main/SECURITY.md).
+
+If the problem exists only in the web vault of the official Vaultwarden, report it to Vaultwarden.
+Follow the [security policy of Vaultwarden](https://github.com/dani-garcia/vaultwarden/blob/main/SECURITY.md).
