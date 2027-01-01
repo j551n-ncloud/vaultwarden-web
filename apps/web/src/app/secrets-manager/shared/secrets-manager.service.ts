@@ -195,7 +195,12 @@ export class SecretsManagerService {
     const requests = (type: SmPersonAccess["type"]) =>
       access
         .filter((item) => item.type === type)
-        .map(({ id, write }) => ({ grantedId: id, read: true, write }));
+        .map(({ id, write, expectedName }) => ({
+          grantedId: id,
+          read: true,
+          write,
+          ...(expectedName !== undefined && { expectedName }),
+        }));
     const { accessVersion } = await this.send(
       "PUT",
       `/projects/${projectId}/granted-policies`,
@@ -235,26 +240,35 @@ export class SecretsManagerService {
     return { ...item, value, note, valueFromVault: response.valueFromVault === true };
   }
 
-  async createSecret(organizationId: string, input: SmSecretInput): Promise<void> {
+  async createSecret(
+    organizationId: string,
+    input: SmSecretInput,
+    stillWanted?: StillWanted,
+  ): Promise<void> {
     const key = await this.organizationKey(organizationId);
-    await this.send("POST", `/organizations/${organizationId}/secrets`, {
+    const body = {
       key: await this.encrypt(input.name, key),
       value: await this.encrypt(input.value, key),
       ...(await this.toExpiryRequest(input.value, key)),
       note: await this.encrypt(input.note, key),
       projectIds: input.projectId ? [input.projectId] : [],
       ...(input.link && { link: await this.toLinkRequest(input.link, key) }),
-    });
+    };
+    await this.send("POST", `/organizations/${organizationId}/secrets`, body, true, stillWanted);
   }
 
   /**
    * Only sends what changed. The server refuses it when somebody else changed the secret since it was loaded, instead
    * of overwriting that, and also when the entry it gets connected to was changed.
    */
-  async updateSecret(secret: SmSecretListItem, changes: Partial<SmSecretInput>): Promise<void> {
+  async updateSecret(
+    secret: SmSecretListItem,
+    changes: Partial<SmSecretInput>,
+    stillWanted?: StillWanted,
+  ): Promise<void> {
     const key = await this.organizationKey(secret.organizationId);
     const { name, value, note, projectId, link } = changes;
-    await this.send("PUT", `/secrets/${secret.id}`, {
+    const body = {
       ...(name !== undefined && { key: await this.encrypt(name, key) }),
       ...(value !== undefined && {
         value: await this.encrypt(value, key),
@@ -266,7 +280,8 @@ export class SecretsManagerService {
         link: link && (await this.toLinkRequest(link, key, secret.link)),
       }),
       lastKnownRevisionDate: secret.revisionDate,
-    });
+    };
+    await this.send("PUT", `/secrets/${secret.id}`, body, true, stillWanted);
   }
 
   /** Into the trash. */
@@ -291,11 +306,13 @@ export class SecretsManagerService {
   }
 
   /** The current value becomes a version. Like `updateSecret`, not when somebody else changed the secret since then. */
-  async restoreSecretVersion(secret: SmSecretListItem, versionId: string): Promise<void> {
-    await this.send("PUT", `/secrets/${secret.id}/versions/restore`, {
-      versionId,
-      lastKnownRevisionDate: secret.revisionDate,
-    });
+  async restoreSecretVersion(
+    secret: SmSecretListItem,
+    versionId: string,
+    stillWanted?: StillWanted,
+  ): Promise<void> {
+    const body = { versionId, lastKnownRevisionDate: secret.revisionDate };
+    await this.send("PUT", `/secrets/${secret.id}/versions/restore`, body, true, stillWanted);
   }
 
   // Trash
@@ -363,20 +380,26 @@ export class SecretsManagerService {
     name: string,
     access: SmProjectAccess[],
     mayChangeVault: boolean,
+    stillWanted?: StillWanted,
   ): Promise<void> {
     const key = await this.organizationKey(organizationId);
-    await this.send("POST", `/organizations/${organizationId}/service-accounts`, {
+    const body = {
       name: await this.encrypt(name, key),
       mayChangeVault,
       ...this.toAccessRequest(access),
-    });
+    };
+    const path = `/organizations/${organizationId}/service-accounts`;
+    await this.send("POST", path, body, true, stillWanted);
   }
 
-  async renameMachineAccount(account: SmMachineAccount, name: string): Promise<void> {
+  async renameMachineAccount(
+    account: SmMachineAccount,
+    name: string,
+    stillWanted?: StillWanted,
+  ): Promise<void> {
     const key = await this.organizationKey(account.organizationId);
-    await this.send("PUT", `/service-accounts/${account.id}`, {
-      name: await this.encrypt(name, key),
-    });
+    const body = { name: await this.encrypt(name, key) };
+    await this.send("PUT", `/service-accounts/${account.id}`, body, true, stillWanted);
   }
 
   async deleteMachineAccounts(ids: string[]): Promise<void> {
@@ -436,6 +459,7 @@ export class SecretsManagerService {
     account: SmMachineAccount,
     name: string,
     expireAt: Date | null,
+    stillWanted?: StillWanted,
   ): Promise<string> {
     const key = await this.organizationKey(account.organizationId);
     if (key.inner().type !== EncryptionType.AesCbc256_HmacSha256_B64) {
@@ -458,6 +482,8 @@ export class SecretsManagerService {
         key: await this.encrypt(derivedKey.toBase64(), key),
         expireAt: expireAt?.toISOString() ?? null,
       },
+      true,
+      stillWanted,
     );
     if (!Utils.isGuid(id) || !clientSecret) {
       throw new Error(this.i18nService.t("smUnusableToken"));
@@ -465,12 +491,17 @@ export class SecretsManagerService {
     return `0.${id}.${clientSecret}:${Utils.fromBufferToB64(material)}`;
   }
 
-  async revokeAccessToken(account: SmMachineAccount, tokenId: string): Promise<void> {
+  async revokeAccessToken(
+    account: SmMachineAccount,
+    tokenId: string,
+    stillWanted?: StillWanted,
+  ): Promise<void> {
     await this.send(
       "POST",
       `/service-accounts/${account.id}/access-tokens/revoke`,
       { ids: [tokenId] },
       false,
+      stillWanted,
     );
   }
 

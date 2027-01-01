@@ -177,12 +177,55 @@ describe("SecretsManagerService", () => {
     });
   });
 
+  it("sends the expected name only where there is one", async () => {
+    apiService.send.mockResolvedValue({ accessVersion: "2" });
+
+    await service.setPeopleAccess("p1", [
+      { type: "member", id: "u", write: false, expectedName: "ann@example.com" },
+      { type: "group", id: "g", write: true },
+    ]);
+
+    expect(apiService.send.mock.calls[0][2]).toEqual({
+      userGrantedPolicyRequests: [
+        { grantedId: "u", read: true, write: false, expectedName: "ann@example.com" },
+      ],
+      groupGrantedPolicyRequests: [{ grantedId: "g", read: true, write: true }],
+    });
+  });
+
   it.each([
     [
       "the access of members",
       (wanted: () => boolean) => service.setPeopleAccess("p1", [], "1", wanted),
     ],
     ["a new project", (wanted: () => boolean) => service.createProject("o1", "NAME", wanted)],
+    [
+      "a changed secret",
+      (wanted: () => boolean) => service.updateSecret(secret, { name: "NEW" }, wanted),
+    ],
+    [
+      "a new secret",
+      (wanted: () => boolean) =>
+        service.createSecret("o1", { name: "N", value: "v", note: "", projectId: null }, wanted),
+    ],
+    [
+      "a restored version",
+      (wanted: () => boolean) => service.restoreSecretVersion(secret, "v1", wanted),
+    ],
+    [
+      "a new name of a machine account",
+      (wanted: () => boolean) =>
+        service.renameMachineAccount({ id: "m1", organizationId: "o1" } as never, "ci", wanted),
+    ],
+    [
+      "a new machine account",
+      (wanted: () => boolean) => service.createMachineAccount("o1", "ci", [], false, wanted),
+    ],
+    [
+      "a revocation",
+      (wanted: () => boolean) =>
+        service.revokeAccessToken({ id: "m1", organizationId: "o1" } as never, "t1", wanted),
+    ],
   ])("does not send %s which is not wanted anymore once the token is there", async (_, write) => {
     let token: (value: string) => void;
     apiService.getActiveBearerToken.mockReturnValue(new Promise((resolve) => (token = resolve)));

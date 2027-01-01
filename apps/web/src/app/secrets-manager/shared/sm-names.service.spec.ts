@@ -40,4 +40,33 @@ describe("SmNamesService", () => {
     expect(organizationUserApiService.getAllMiniUserDetails).not.toHaveBeenCalled();
     expect(groupApiService.getAll).not.toHaveBeenCalled();
   });
+
+  it("gives the email and the name of the group for the server to compare", async () => {
+    organizationUserApiService.getAllMiniUserDetails.mockResolvedValue({
+      data: [{ id: "u", name: "Ben", email: "ben@example.com" }],
+    } as never);
+    groupApiService.getAll.mockResolvedValue([{ id: "g", name: "Devs" }] as never);
+
+    const { members, expected } = await service.people("o1", true);
+
+    expect(members.get("u")).toBe("Ben (ben@example.com)");
+    expect([...expected]).toEqual([
+      ["u", "ben@example.com"],
+      ["g", "Devs"],
+    ]);
+  });
+
+  it("makes no request about groups while they are off", async () => {
+    organizationUserApiService.getAllMiniUserDetails.mockResolvedValue({ data: [] } as never);
+
+    await service.people("o1", false);
+
+    expect(groupApiService.getAll).not.toHaveBeenCalled();
+  });
+
+  it("asks no official path for members once they are not wanted", async () => {
+    await expect(service.members("o1", () => false)).rejects.toThrow();
+
+    expect(organizationUserApiService.getAllMiniUserDetails).not.toHaveBeenCalled();
+  });
 });

@@ -14,7 +14,7 @@ type Names = Awaited<ReturnType<SmNamesService["people"]>>;
 const namesOf = (names: Names, type: SmPersonAccess["type"]) =>
   type === "member" ? names.members : names.groups;
 
-const NO_NAMES: Names = { members: new Map(), groups: new Map() };
+const NO_NAMES: Names = { members: new Map(), groups: new Map(), expected: new Map() };
 
 /**
  * The members and groups with access to one project, in the project dialog. Only for Owners and Admins: every read
@@ -29,6 +29,8 @@ export class ProjectAccess {
   readonly notice = signal<string | null>(null);
   private readonly names = signal<Names>(NO_NAMES);
   private version: string | undefined;
+  /** The list of the server, for telling what was changed here. */
+  private saved: SmPersonAccess[] = [];
 
   readonly rows = computed(() =>
     this.access().map((item) => ({ ...item, name: namesOf(this.names(), item.type).get(item.id) })),
@@ -65,6 +67,7 @@ export class ProjectAccess {
       this.names.set(names);
       if (list) {
         this.access.set(list.access);
+        this.saved = list.access;
         this.version = list.version;
       }
       this.failed.set(false);
@@ -145,7 +148,7 @@ export class ProjectAccess {
     try {
       this.version = await this.secretsManagerService.setPeopleAccess(
         projectId,
-        this.access(),
+        this.withExpectedNames(),
         this.version,
         () => !this.closed(),
       );
@@ -160,6 +163,16 @@ export class ProjectAccess {
     }
     this.changed.set(false);
     return true;
+  }
+
+  /** With the name which was shown for each one who gets something new. */
+  private withExpectedNames(): SmPersonAccess[] {
+    const { expected } = this.names();
+    return this.access().map((item) => {
+      const name = expected.get(item.id);
+      const unchanged = this.saved.some(({ id, write }) => id === item.id && write === item.write);
+      return unchanged || name === undefined ? item : { ...item, expectedName: name };
+    });
   }
 
   /**
@@ -213,6 +226,7 @@ export class ProjectAccess {
   private conflict(list: { access: SmPersonAccess[]; version: string }, names: Names) {
     this.names.set(names);
     this.access.set(list.access);
+    this.saved = list.access;
     this.version = list.version;
     this.changed.set(false);
     this.notice.set("smPeopleAccessChanged");

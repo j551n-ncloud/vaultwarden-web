@@ -28,6 +28,7 @@ describe("project dialog", () => {
   let access: Record<string, SmProjectAccess[]>;
   let projects: SmProject[];
   let admin: boolean;
+  let useGroups: boolean;
   let dialogRef: DialogRef;
   let renderReal: boolean;
   let fixtureOfDialog: any;
@@ -40,7 +41,11 @@ describe("project dialog", () => {
     mockReset(toastService);
     mockReset(validationService);
     mockReset(smNamesService);
-    smNamesService.people.mockResolvedValue({ members: new Map(), groups: new Map() });
+    smNamesService.people.mockResolvedValue({
+      members: new Map(),
+      groups: new Map(),
+      expected: new Map(),
+    });
     secretsManagerService.getPeopleAccess.mockResolvedValue({ access: [], version: "v1" });
     access = {
       reader: [{ projectId: "apps", write: false }],
@@ -49,6 +54,7 @@ describe("project dialog", () => {
     };
     projects = [project("apps", "Apps"), project("p", "old")];
     admin = true;
+    useGroups = true;
     renderReal = false;
     secretsManagerService.getProjects.mockImplementation(async () => [...projects]);
     dialogRef = { close: jest.fn(), disableClose: false } as unknown as DialogRef;
@@ -82,7 +88,10 @@ describe("project dialog", () => {
         },
         { provide: SecretsManagerService, useValue: secretsManagerService },
         { provide: SmNamesService, useValue: smNamesService },
-        { provide: SmRightsService, useValue: { rights: async () => new SmRights(admin, true) } },
+        {
+          provide: SmRightsService,
+          useValue: { rights: async () => new SmRights(admin, useGroups) },
+        },
         { provide: ToastService, useValue: toastService },
         { provide: ValidationService, useValue: validationService },
       ],
@@ -578,8 +587,12 @@ describe("project dialog", () => {
   describe("access of members and groups", () => {
     const old = () => projects[1];
     const names = (member = "Ann", group = "Devs") => ({
-      members: new Map([["u", member]]),
+      members: new Map([["u", `${member} (ann@example.com)`]]),
       groups: new Map([["g", group]]),
+      expected: new Map([
+        ["u", "ann@example.com"],
+        ["g", group],
+      ]),
     });
     const conflictOnce = () =>
       secretsManagerService.setPeopleAccess.mockRejectedValueOnce(conflict());
@@ -603,8 +616,8 @@ describe("project dialog", () => {
     }
 
     const both = [
-      { type: "group", id: "g", write: true },
-      { type: "member", id: "u", write: false },
+      { type: "group", id: "g", write: true, expectedName: "Devs" },
+      { type: "member", id: "u", write: false, expectedName: "ann@example.com" },
     ];
 
     it("saves the list with the version it was read with, without renaming", async () => {
@@ -615,6 +628,42 @@ describe("project dialog", () => {
       expect(saved()).toEqual([["p", both, "v1"]]);
       expect(secretsManagerService.renameProject).not.toHaveBeenCalled();
       expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it("sends the expected name only for what was added or changed here", async () => {
+      secretsManagerService.getPeopleAccess.mockResolvedValue({
+        access: [
+          { type: "group", id: "g", write: true },
+          { type: "member", id: "u", write: false },
+        ],
+        version: "v1",
+      });
+      const dialog = await open({ project: old() });
+      dialog.people().setWrite("u", true);
+
+      await dialog.submit();
+
+      expect(saved()[0][1]).toEqual([
+        { type: "group", id: "g", write: true },
+        { type: "member", id: "u", write: true, expectedName: "ann@example.com" },
+      ]);
+    });
+
+    it.each([
+      [true, "selectGroupsAndMembers"],
+      [false, "selectMembers"],
+    ])("with groups %s, says %s and asks about groups only then", async (withGroups, label) => {
+      renderReal = true;
+      useGroups = withGroups;
+      await open({ project: old() });
+      fixtureOfDialog.detectChanges();
+
+      const labels = Array.from<Element>(
+        fixtureOfDialog.nativeElement.querySelectorAll("bit-label"),
+      ).map((item) => item.textContent?.trim());
+
+      expect(labels).toContain(label);
+      expect(smNamesService.people.mock.calls.map(([, groups]) => groups)).toEqual([withGroups]);
     });
 
     it("sends nothing when nothing was changed", async () => {

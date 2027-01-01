@@ -113,6 +113,8 @@ export interface SmPersonAccess {
   /** Of the membership or the group. */
   id: string;
   write: boolean;
+  /** Only when saving: the server refuses the list when the member or group has another name by now. */
+  expectedName?: string;
 }
 
 export interface SmPeopleAccessList {

@@ -12,6 +12,13 @@ export interface SmMemberNames {
   byUserId: Map<string, string>;
 }
 
+export interface SmPeopleNames {
+  members: Map<string, string>;
+  groups: Map<string, string>;
+  /** What the server compares before it gives access: the email of a member, the name of a group. */
+  expected: Map<string, string>;
+}
+
 /** The names for the ids in the event log and in the earlier values. */
 @Injectable({ providedIn: "root" })
 export class SmNamesService {
@@ -27,8 +34,11 @@ export class SmNamesService {
     await this.secretsManagerService.getMachineAccounts(organizationId);
   }
 
-  async members(organizationId: string): Promise<SmMemberNames> {
+  async members(organizationId: string, stillWanted?: () => boolean): Promise<SmMemberNames> {
     await this.ownerOrAdmin(organizationId);
+    if (stillWanted?.() === false) {
+      throw new Error("The names are not wanted anymore");
+    }
     const { data } = await this.organizationUserApiService.getAllMiniUserDetails(organizationId);
     const names = data.map(({ id, userId, name, email }) => ({
       id,
@@ -46,7 +56,7 @@ export class SmNamesService {
     organizationId: string,
     withGroups: boolean,
     stillWanted?: () => boolean,
-  ): Promise<{ members: Map<string, string>; groups: Map<string, string> }> {
+  ): Promise<SmPeopleNames> {
     await this.ownerOrAdmin(organizationId);
     if (stillWanted?.() === false) {
       throw new Error("The names are not wanted anymore");
@@ -60,6 +70,10 @@ export class SmNamesService {
         data.map(({ id, name, email }) => [id, visibleText(name ? `${name} (${email})` : email)]),
       ),
       groups: new Map(groups.map(({ id, name }) => [id, visibleText(name)])),
+      expected: new Map([
+        ...data.map(({ id, email }): [string, string] => [id, email]),
+        ...groups.map(({ id, name }): [string, string] => [id, name]),
+      ]),
     };
   }
 
