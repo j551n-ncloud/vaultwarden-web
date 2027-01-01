@@ -9,13 +9,20 @@ export function isInside(name: string | null, parent: string | null): boolean {
   return name != null && parent != null && trimSlashes(name).startsWith(`${trimSlashes(parent)}/`);
 }
 
-/** The project with the longest name which `name` is inside. */
+/**
+ * The project with the longest name which `name` is inside. None when several projects have that name, since giving too
+ * little access is the safe side.
+ */
 export function findParent<T extends { originalName: string | null }>(
   name: string | null,
   projects: T[],
 ): T | undefined {
-  const length = ({ originalName }: T) => trimSlashes(originalName ?? "").length;
-  return projects
+  const trimmed = ({ originalName }: T) => trimSlashes(originalName ?? "");
+  const [parent, next] = projects
     .filter(({ originalName }) => isInside(name, originalName))
-    .sort((a, b) => length(b) - length(a))[0];
+    .sort((a, b) => trimmed(b).length - trimmed(a).length);
+  // Of two names which `name` is inside, only equal ones have the same length
+  return parent && (next == null || trimmed(next).length < trimmed(parent).length)
+    ? parent
+    : undefined;
 }

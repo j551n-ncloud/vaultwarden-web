@@ -47,6 +47,22 @@ describe("findParent", () => {
     expect(findParent("Apps/a/b", slashes)?.originalName).toBe("Apps/a");
   });
 
+  it.each([
+    ["Apps/a", "Apps/a"],
+    ["Apps/a", "/Apps/a/"],
+  ])("takes none of two called %j and %j, nor one further out", (first, second) => {
+    const twice = ["Apps", first, second, null].map((originalName) => ({ originalName }));
+
+    expect(findParent("Apps/a/b", twice)).toBeUndefined();
+    expect(findParent("Apps/x", twice)?.originalName).toBe("Apps");
+  });
+
+  it("does not mind two with the same name further out", () => {
+    const twice = ["Apps", "Apps", "Apps/a", null, null].map((originalName) => ({ originalName }));
+
+    expect(findParent("Apps/a/b", twice)?.originalName).toBe("Apps/a");
+  });
+
   it("finds none", () => {
     expect(findParent("Apps", projects)).toBeUndefined();
     expect(findParent("other/a", projects)).toBeUndefined();

@@ -22390,13 +22390,7 @@
     "message": "Projects inside a selected project are added too."
   },
   "smNewProjectAccess": {
-    "message": "Machine accounts which get access: $NAMES$",
-    "placeholders": {
-      "names": {
-        "content": "$1",
-        "example": "ci, deploy"
-      }
-    }
+    "message": "Machine accounts which get access:"
   },
   "smInheritAccessTitle": {
     "message": "Give access too?"
@@ -22408,12 +22402,9 @@
     "message": "Give access"
   },
   "smAccessNotGiven": {
-    "message": "The project is saved, but these machine accounts did not get access: $NAMES$",
-    "placeholders": {
-      "names": {
-        "content": "$1",
-        "example": "ci, deploy"
-      }
-    }
+    "message": "The project is saved, but these machine accounts did not get access:"
+  },
+  "smAccessNotLoaded": {
+    "message": "The machine accounts could not be loaded, so no machine account gets access."
   }
 }
