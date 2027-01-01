@@ -22095,6 +22095,9 @@
       }
     }
   },
+  "smHiddenInValue": {
+    "message": "This value contains characters which you can't see."
+  },
   "smHiddenInSecretDesc": {
     "message": "The value in the secret contains characters which you can't see. Only use it in your vault if you expect this."
   },

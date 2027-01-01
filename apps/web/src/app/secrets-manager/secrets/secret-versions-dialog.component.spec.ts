@@ -85,6 +85,15 @@ describe("earlier values of a secret, for a member", () => {
     };
   }
 
+  it("shows a value with what can't be seen written out", async () => {
+    const { element, component, fixture } = await open({ value: "ne\u200fw" });
+
+    component.rows.update((rows: any[]) => rows.map((row) => ({ ...row, shown: true })));
+    fixture.detectChanges();
+
+    expect(element.textContent).toContain("ne⟨U+200F⟩w");
+  });
+
   it("asks for no names and shows no editors", async () => {
     const { element } = await open({ write: true });
 

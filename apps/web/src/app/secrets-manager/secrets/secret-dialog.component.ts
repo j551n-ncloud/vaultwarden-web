@@ -44,6 +44,7 @@ import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { dialogOwner, forceClose, smDialog } from "../shared/sm-dialogs";
 import { NO_RIGHTS, SmRights, SmRightsService } from "../shared/sm-rights";
 import { FIELD_KEYS, getVaultValue, isReadable } from "../shared/vault-value";
+import { hasControlCharacters, visibleText } from "../shared/visible-text";
 
 import { createSecretsFromVault } from "./secrets-from-vault-dialog.component";
 import { isTooLong, linkTo, loadCiphers, newerVaultValue } from "./vault-entry";
@@ -127,6 +128,8 @@ export class SecretDialogComponent {
   protected readonly guard = guardDialog(this.data.organizationId, () => this.form.dirty);
 
   private readonly value = toSignal(this.form.controls.value.valueChanges, { initialValue: "" });
+  /** The field shows the value as it is, so a hint below it has to say this. */
+  protected readonly hasHiddenInValue = computed(() => hasControlCharacters(this.value()));
   /** Of the value as it is in the field, also before it is saved. */
   protected readonly expiry = computed(() => {
     const date = certificateExpiry(this.value());
@@ -395,7 +398,7 @@ export class SecretDialogComponent {
 
   private connectedWith(cipher: CipherView, { field, fieldName }: SmLinkInput | SmSecretLink) {
     const label = field === "custom" ? (fieldName ?? "") : this.i18nService.t(FIELD_KEYS[field]);
-    return this.i18nService.t("smConnectedWith", cipher.name, label);
+    return this.i18nService.t("smConnectedWith", visibleText(cipher.name), visibleText(label));
   }
 
   protected async chooseFromVault() {

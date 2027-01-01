@@ -13,6 +13,7 @@ import { notBlank } from "../shared/not-blank";
 import { SmProject, SmSecretListItem } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { dialogOwner, smDialog } from "../shared/sm-dialogs";
+import { visibleText } from "../shared/visible-text";
 
 import { suggestNames } from "./suggested-names";
 import { PickedField } from "./vault-picker-dialog.component";
@@ -48,7 +49,7 @@ export class SecretsFromVaultDialogComponent {
   private readonly toastService = inject(ToastService);
   private readonly validationService = inject(ValidationService);
 
-  protected readonly entryName = this.data.picked[0].cipher.name;
+  protected readonly entryName = visibleText(this.data.picked[0].cipher.name);
   protected readonly loading = signal(true);
   /** The positions of those which are already saved. */
   protected readonly created = signal<ReadonlySet<number>>(new Set());
@@ -56,8 +57,8 @@ export class SecretsFromVaultDialogComponent {
 
   protected readonly form = this.formBuilder.group({
     names: this.formBuilder.array(
-      suggestNames(this.data.name.trim() || this.entryName, this.data.picked).map((name) =>
-        this.formBuilder.control(name, [Validators.required, notBlank]),
+      suggestNames(this.data.name.trim() || this.data.picked[0].cipher.name, this.data.picked).map(
+        (name) => this.formBuilder.control(name, [Validators.required, notBlank]),
       ),
     ),
     projectId: this.data.projectId,
