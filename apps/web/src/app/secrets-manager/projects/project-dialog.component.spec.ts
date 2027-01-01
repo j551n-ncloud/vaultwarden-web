@@ -9,6 +9,8 @@ import { DIALOG_DATA, DialogRef, DialogService, ToastService } from "@bitwarden/
 
 import { SmMachineAccount, SmProject, SmProjectAccess } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { SmNamesService } from "../shared/sm-names.service";
+import { SmRights, SmRightsService } from "../shared/sm-rights";
 
 import { ProjectDialogComponent, ProjectDialogData } from "./project-dialog.component";
 
@@ -21,8 +23,10 @@ describe("project dialog", () => {
   const dialogService = mock<DialogService>();
   const toastService = mock<ToastService>();
   const validationService = mock<ValidationService>();
+  const smNamesService = mock<SmNamesService>();
   let access: Record<string, SmProjectAccess[]>;
   let projects: SmProject[];
+  let admin: boolean;
   let dialogRef: DialogRef;
   /** What happens to the component when its dialog goes away. */
   let destroy: () => void;
@@ -32,12 +36,16 @@ describe("project dialog", () => {
     mockReset(dialogService);
     mockReset(toastService);
     mockReset(validationService);
+    mockReset(smNamesService);
+    smNamesService.people.mockResolvedValue({ members: new Map(), groups: new Map() });
+    secretsManagerService.getPeopleAccess.mockResolvedValue({ access: [], version: "v1" });
     access = {
       reader: [{ projectId: "apps", write: false }],
       writer: [{ projectId: "apps", write: true }],
       other: [],
     };
     projects = [project("apps", "Apps"), project("p", "old")];
+    admin = true;
     secretsManagerService.getProjects.mockImplementation(async () => [...projects]);
     dialogRef = { close: jest.fn(), disableClose: false } as unknown as DialogRef;
     secretsManagerService.getMachineAccounts.mockResolvedValue(Object.keys(access).map(account));
@@ -63,6 +71,8 @@ describe("project dialog", () => {
           useValue: { t: (key: string, p1?: string) => (p1 ? `${key} ${p1}` : key) },
         },
         { provide: SecretsManagerService, useValue: secretsManagerService },
+        { provide: SmNamesService, useValue: smNamesService },
+        { provide: SmRightsService, useValue: { rights: async () => new SmRights(admin, true) } },
         { provide: ToastService, useValue: toastService },
         { provide: ValidationService, useValue: validationService },
       ],
@@ -431,5 +441,260 @@ describe("project dialog", () => {
 
     expect(dialogService.open).toHaveBeenCalled();
     expect(written()).toEqual([]);
+  });
+
+  describe("nest project under", () => {
+    const ids = (dialog: any) => dialog.parents().map(({ id }: SmProject) => id);
+    const fields = (dialog: any) => dialog.form.getRawValue();
+    const renamedTo = () => secretsManagerService.renameProject.mock.calls.map(([, name]) => name);
+    const createdAs = () => secretsManagerService.createProject.mock.calls.map(([, name]) => name);
+
+    it("puts the name of the picked parent in front of a new name", async () => {
+      const dialog = await open();
+      dialog.form.controls.name.setValue("web");
+      dialog.form.controls.parent.setValue("apps");
+
+      // Rule 2, through the select
+      expect(dialog.inheriting().map(({ account }: any) => account.id)).toEqual([
+        "reader",
+        "writer",
+      ]);
+      await dialog.submit();
+
+      expect(createdAs()).toEqual(["Apps/web"]);
+      expect(written().map(([id]) => id)).toEqual(["reader", "writer"]);
+    });
+
+    it("splits the name of an existing project", async () => {
+      projects = [project("apps", "Apps"), project("w", "Apps/web/shop")];
+
+      const dialog = await open({ project: projects[1] });
+
+      expect(fields(dialog)).toEqual({ name: "web/shop", parent: "apps" });
+      expect(dialog.form.dirty).toBe(false);
+    });
+
+    it.each([
+      ["no project matches", [project("apps", "Apps")], "other/web"],
+      ["two have the name", [project("a", "Apps"), project("b", "/Apps/")], "Apps/web"],
+    ])("shows the whole name when %s", async (_, others, name) => {
+      const current = project("w", name);
+      projects = [...others, current];
+
+      const dialog = await open({ project: current });
+
+      expect(fields(dialog)).toEqual({ name, parent: null });
+    });
+
+    it("does not rename a project which was not changed, whatever its slashes", async () => {
+      const current = project("w", "Apps/web/");
+      projects = [project("apps", "//Apps"), current];
+      const dialog = await open({ project: current });
+
+      await dialog.submit();
+
+      expect(renamedTo()).toEqual([]);
+      expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it.each([
+      ["apps", "shop", "Apps/shop"],
+      [null, "web", "web"],
+    ])("renames with the parent %s and the name %s", async (parent, name, expected) => {
+      const current = project("w", "Apps/web");
+      projects = [project("apps", "Apps"), current];
+      const dialog = await open({ project: current });
+      dialog.form.controls.name.setValue(name);
+      dialog.form.controls.parent.setValue(parent);
+
+      await dialog.submit();
+
+      expect(renamedTo()).toEqual([expected]);
+    });
+
+    it("asks about the machine accounts when another parent is picked", async () => {
+      dialogService.open.mockReturnValue({ closed: of(true) } as any);
+      const dialog = await open({ project: projects[1] });
+      dialog.form.controls.parent.setValue("apps");
+
+      await dialog.submit();
+
+      expect(renamedTo()).toEqual(["Apps/old"]);
+      expect(written().map(([id]) => id)).toEqual(["reader", "writer"]);
+    });
+
+    it("offers neither itself nor a project inside it", async () => {
+      projects = [
+        project("apps", "Apps"),
+        project("w", "Apps/web"),
+        project("c", "Apps/web/shop"),
+        project("s", "/Apps/web/"),
+        project("x", "Apps/web2"),
+        { id: "d", name: "?", originalName: null } as SmProject,
+      ];
+
+      const dialog = await open({ project: projects[1] });
+
+      expect(ids(dialog).sort()).toEqual(["apps", "s", "x"]);
+    });
+
+    it.each(["renamed", "deleted"])(
+      "saves nothing when the picked parent was %s meanwhile",
+      async (what) => {
+        const dialog = await open();
+        dialog.form.controls.name.setValue("web");
+        dialog.form.controls.parent.setValue("apps");
+        projects = what === "renamed" ? [project("apps", "Other")] : [];
+
+        await dialog.submit();
+
+        expect(createdAs()).toEqual([]);
+        expect(dialog.parentChanged()).toBe(true);
+        expect(dialogRef.close).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe("access of members and groups", () => {
+    const old = () => projects[1];
+    const names = (member = "Ann", group = "Devs") => ({
+      members: new Map([["u", member]]),
+      groups: new Map([["g", group]]),
+    });
+    const conflictOnce = () =>
+      secretsManagerService.setPeopleAccess.mockRejectedValueOnce(conflict());
+    const saved = () => secretsManagerService.setPeopleAccess.mock.calls;
+
+    beforeEach(() => {
+      smNamesService.people.mockResolvedValue(names());
+      secretsManagerService.setPeopleAccess.mockResolvedValue("v2");
+    });
+
+    async function add(data: Partial<ProjectDialogData>) {
+      const dialog = await open(data);
+      dialog.people().add([{ id: "g" }], true);
+      dialog.people().add([{ id: "u" }], false);
+      return dialog;
+    }
+
+    const both = [
+      { type: "group", id: "g", write: true },
+      { type: "member", id: "u", write: false },
+    ];
+
+    it("saves the list with the version it was read with, without renaming", async () => {
+      const dialog = await add({ project: old() });
+
+      await dialog.submit();
+
+      expect(saved()).toEqual([["p", both, "v1"]]);
+      expect(secretsManagerService.renameProject).not.toHaveBeenCalled();
+      expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it("sends nothing when nothing was changed", async () => {
+      const dialog = await open({ project: old() });
+
+      await dialog.submit();
+
+      expect(saved()).toEqual([]);
+    });
+
+    it("gives access to a new project after creating it", async () => {
+      const dialog = await add({});
+      dialog.form.controls.name.setValue("web");
+
+      await dialog.submit();
+
+      expect(saved()).toEqual([["new", both, undefined]]);
+      expect(secretsManagerService.getPeopleAccess).not.toHaveBeenCalled();
+    });
+
+    it("keeps the new project and says so when the access is refused", async () => {
+      secretsManagerService.setPeopleAccess.mockRejectedValue(new ErrorResponse(null, 404));
+      const dialog = await add({});
+      dialog.form.controls.name.setValue("web");
+
+      await dialog.submit();
+
+      expect(toastService.showToast).toHaveBeenCalledWith({
+        variant: "error",
+        message: "smPeopleAccessNotGiven",
+      });
+      expect(dialogRef.close).toHaveBeenCalledWith(true);
+    });
+
+    it.each([undefined, "existing"])(
+      "reads the names again at the save, and saves nothing when one changed (%s)",
+      async (existing) => {
+        const dialog = await add(existing ? { project: old() } : {});
+        dialog.form.controls.name.setValue("web");
+        smNamesService.people.mockResolvedValue(names("Ann", "Everybody"));
+
+        await dialog.submit();
+
+        expect(saved()).toEqual([]);
+        expect(secretsManagerService.createProject).not.toHaveBeenCalled();
+        expect(secretsManagerService.renameProject).not.toHaveBeenCalled();
+        expect(dialog.people().notice()).toBe("smPeopleNamesChanged");
+        expect(dialog.people().rows()[0].name).toBe("Everybody");
+        expect(dialog.tab()).toBe(1);
+        expect(dialogRef.close).not.toHaveBeenCalled();
+      },
+    );
+
+    it("shows the list of the server after a 409 and saves nothing, not even the name", async () => {
+      const dialog = await add({ project: old() });
+      dialog.form.controls.name.setValue("web");
+      conflictOnce();
+      secretsManagerService.getPeopleAccess
+        .mockResolvedValueOnce({ access: [], version: "v1" })
+        .mockResolvedValue({
+          access: [{ type: "member", id: "u", write: true }],
+          version: "v9",
+        });
+
+      await dialog.submit();
+
+      expect(secretsManagerService.renameProject).not.toHaveBeenCalled();
+      expect(dialog.people().notice()).toBe("smPeopleAccessChanged");
+      expect(dialog.people().access()).toEqual([{ type: "member", id: "u", write: true }]);
+      expect(dialogRef.close).not.toHaveBeenCalled();
+    });
+
+    it("saves nothing after the dialog was closed while the names were read", async () => {
+      const dialog = await add({ project: old() });
+      smNamesService.people.mockImplementation(async () => {
+        destroy();
+        return names();
+      });
+
+      await dialog.submit();
+
+      expect(saved()).toEqual([]);
+    });
+
+    it("never asks the official paths when the Secrets Manager refuses", async () => {
+      secretsManagerService.getPeopleAccess.mockRejectedValue(new ErrorResponse(null, 404));
+
+      const dialog = await open({ project: old() });
+      dialog.form.controls.name.setValue("web");
+      await dialog.submit();
+
+      expect(smNamesService.people).not.toHaveBeenCalled();
+      expect(dialog.people().failed()).toBe(true);
+      expect(saved()).toEqual([]);
+      expect(secretsManagerService.renameProject).toHaveBeenCalled();
+    });
+
+    it("is not there for a member, and asks for nothing of it", async () => {
+      admin = false;
+
+      const dialog = await open({ project: old() });
+
+      expect(dialog.people()).toBeNull();
+      expect(secretsManagerService.getPeopleAccess).not.toHaveBeenCalled();
+      expect(smNamesService.people).not.toHaveBeenCalled();
+    });
   });
 });

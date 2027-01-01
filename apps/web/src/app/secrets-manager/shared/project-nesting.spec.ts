@@ -1,4 +1,4 @@
-import { findParent, isInside } from "./project-nesting";
+import { findParent, isInside, joinName, splitName } from "./project-nesting";
 
 describe("isInside", () => {
   it.each([
@@ -67,5 +67,28 @@ describe("findParent", () => {
     expect(findParent("Apps", projects)).toBeUndefined();
     expect(findParent("other/a", projects)).toBeUndefined();
     expect(findParent(null, projects)).toBeUndefined();
+  });
+});
+
+describe("joinName and splitName", () => {
+  const projects = ["Apps", "//web//", "Twice", "Twice"].map((originalName) => ({ originalName }));
+
+  it("puts the name of the parent in front", () => {
+    expect(joinName(null, "a/b")).toBe("a/b");
+    expect(joinName("//Apps//", "shop")).toBe("Apps/shop");
+  });
+
+  it.each([
+    ["Apps/shop", "Apps", "shop"],
+    ["Apps/a/b/", "Apps", "a/b"],
+    ["web/shop", "//web//", "shop"],
+  ])("splits %j", (name, parent, rest) => {
+    const parts = splitName(name, projects);
+
+    expect([parts.parent?.originalName, parts.rest]).toEqual([parent, rest]);
+  });
+
+  it.each(["other/shop", "Twice/shop", "Apps", "/Apps/"])("keeps all of %j", (name) => {
+    expect(splitName(name, projects)).toEqual({ parent: undefined, rest: name });
   });
 });

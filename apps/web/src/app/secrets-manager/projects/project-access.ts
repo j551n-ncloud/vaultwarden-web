@@ -1,0 +1,172 @@
+import { computed, signal } from "@angular/core";
+
+import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
+// FIXME: remove `src` and fix import
+// eslint-disable-next-line no-restricted-imports
+import { SelectItemView } from "@bitwarden/components/src/multi-select/models/select-item-view";
+
+import { SmPersonAccess } from "../shared/secrets-manager.models";
+import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { SmNamesService } from "../shared/sm-names.service";
+
+type Names = Awaited<ReturnType<SmNamesService["people"]>>;
+
+const namesOf = (names: Names, type: SmPersonAccess["type"]) =>
+  type === "member" ? names.members : names.groups;
+
+const NO_NAMES: Names = { members: new Map(), groups: new Map() };
+
+/**
+ * The members and groups with access to one project, in the project dialog. Only for Owners and Admins: every read
+ * starts with a path of the Secrets Manager which refuses everybody else, before the official paths are asked.
+ */
+export class ProjectAccess {
+  readonly loading = signal(true);
+  readonly failed = signal(false);
+  readonly access = signal<SmPersonAccess[]>([]);
+  readonly changed = signal(false);
+  /** Why the last save did nothing, as a text key. */
+  readonly notice = signal<string | null>(null);
+  private readonly names = signal<Names>(NO_NAMES);
+  private version: string | undefined;
+
+  readonly rows = computed(() =>
+    this.access().map((item) => ({ ...item, name: namesOf(this.names(), item.type).get(item.id) })),
+  );
+
+  readonly choices = computed<SelectItemView[]>(() => {
+    const used = new Set(this.access().map(({ id }) => id));
+    const choices = (names: Map<string, string>, icon: string) =>
+      [...names]
+        .filter(([id]) => !used.has(id))
+        .map(([id, name]) => ({ id, listName: name, labelName: name, icon }))
+        .sort((a, b) => a.listName.localeCompare(b.listName));
+    return [
+      ...choices(this.names().groups, "bwi-users"),
+      ...choices(this.names().members, "bwi-user"),
+    ];
+  });
+
+  constructor(
+    private readonly organizationId: string,
+    /** `undefined` for a project which does not exist yet. */
+    private readonly projectId: string | undefined,
+    private readonly withGroups: boolean,
+    private readonly secretsManagerService: SecretsManagerService,
+    private readonly smNamesService: SmNamesService,
+  ) {}
+
+  /** Never throws: without it, the rest of the dialog still works. */
+  async load(): Promise<void> {
+    try {
+      const { list, names } = await this.read();
+      this.names.set(names);
+      if (list) {
+        this.access.set(list.access);
+        this.version = list.version;
+      }
+      this.failed.set(false);
+    } catch {
+      this.failed.set(true);
+    }
+    this.loading.set(false);
+  }
+
+  add(items: SelectItemView[], write: boolean) {
+    const { groups } = this.names();
+    const used = new Set(this.access().map(({ id }) => id));
+    this.change((access) => [
+      ...access,
+      ...items
+        .filter(({ id }) => !used.has(id))
+        .map(({ id }): SmPersonAccess => ({
+          type: groups.has(id) ? "group" : "member",
+          id,
+          write,
+        })),
+    ]);
+  }
+
+  setWrite(id: string, write: boolean) {
+    this.change((access) => access.map((item) => (item.id === id ? { ...item, write } : item)));
+  }
+
+  remove(id: string) {
+    this.change((access) => access.filter((item) => item.id !== id));
+  }
+
+  /**
+   * Reads again right before a save. `false` when something is not as it was shown, then the new state is shown and
+   * nothing may be saved. Nothing to check without a change.
+   */
+  async stillShown(): Promise<boolean> {
+    this.notice.set(null);
+    if (!this.changed()) {
+      return true;
+    }
+    const { list, names } = await this.read();
+    if (list && list.version !== this.version) {
+      this.conflict(list, names);
+      return false;
+    }
+    const shown = this.names();
+    const renamed = this.access().some(
+      ({ type, id }) => namesOf(names, type).get(id) !== namesOf(shown, type).get(id),
+    );
+    this.names.set(names);
+    if (renamed) {
+      this.notice.set("smPeopleNamesChanged");
+    }
+    return !renamed;
+  }
+
+  /** Replaces the access of the project. `false` when somebody else changed it meanwhile. */
+  async save(projectId: string): Promise<boolean> {
+    if (!this.changed()) {
+      return true;
+    }
+    try {
+      this.version = await this.secretsManagerService.setPeopleAccess(
+        projectId,
+        this.access(),
+        this.version,
+      );
+    } catch (error) {
+      if (!(error instanceof ErrorResponse && error.statusCode === 409)) {
+        throw error;
+      }
+      const { list, names } = await this.read();
+      this.conflict(list!, names);
+      return false;
+    }
+    this.changed.set(false);
+    return true;
+  }
+
+  private async read() {
+    const list =
+      this.projectId == null
+        ? null
+        : await this.secretsManagerService.getPeopleAccess(this.projectId);
+    if (list == null) {
+      // Refused to everybody but Owners and Admins
+      await this.secretsManagerService.getMachineAccounts(this.organizationId);
+    }
+    const names = await this.smNamesService.people(this.organizationId, this.withGroups);
+    return { list, names };
+  }
+
+  private conflict(list: { access: SmPersonAccess[]; version: string }, names: Names) {
+    this.names.set(names);
+    this.access.set(list.access);
+    this.version = list.version;
+    this.changed.set(false);
+    this.notice.set("smPeopleAccessChanged");
+  }
+
+  private change(change: (access: SmPersonAccess[]) => SmPersonAccess[]) {
+    this.access.update(change);
+    this.changed.set(true);
+    this.notice.set(null);
+  }
+}
