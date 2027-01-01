@@ -35,6 +35,8 @@ import {
   SmEntry,
   SmLinkInput,
   SmMachineAccount,
+  SmPeopleAccessList,
+  SmPersonAccess,
   SmProject,
   SmProjectAccess,
   SmProjectAccessList,
@@ -78,6 +80,9 @@ interface SecretResponse extends Omit<EntryResponse, "name"> {
   valueFromVault: boolean;
   projects: { id: string; name: string }[];
   link: LinkResponse | null;
+  /** Only for members, Owners and Admins see it from the link. */
+  connected?: boolean;
+  write?: boolean;
   expiryDate: string | null;
 }
 
@@ -109,7 +114,8 @@ export class SecretsManagerService {
 
   async getProjects(organizationId: string): Promise<SmProject[]> {
     const { data } = await this.send("GET", `/organizations/${organizationId}/projects`);
-    return await this.toEntries(organizationId, data);
+    const entries = await this.toEntries(organizationId, data);
+    return entries.map((entry, index) => ({ ...entry, write: data[index].write === true }));
   }
 
   /** Returns the id of the new project. */
@@ -136,6 +142,50 @@ export class SecretsManagerService {
     }
   }
 
+  // Access of members and groups. Only for Owners and Admins
+
+  async getPeopleAccess(projectId: string): Promise<SmPeopleAccessList> {
+    const response = await this.send("GET", `/projects/${projectId}/granted-policies`);
+    return {
+      version: response.accessVersion,
+      access: [
+        ...response.userGrantedPolicies.map(
+          ({ organizationUserId, write }: any): SmPersonAccess => ({
+            type: "member",
+            id: organizationUserId,
+            write,
+          }),
+        ),
+        ...response.groupGrantedPolicies.map(({ groupId, write }: any): SmPersonAccess => ({
+          type: "group",
+          id: groupId,
+          write,
+        })),
+      ],
+    };
+  }
+
+  /**
+   * Replaces all access of members and groups to the project. The server refuses it when somebody else changed it since
+   * it was loaded. Returns the new version.
+   */
+  async setPeopleAccess(
+    projectId: string,
+    access: SmPersonAccess[],
+    lastKnownAccessVersion?: string,
+  ): Promise<string> {
+    const requests = (type: SmPersonAccess["type"]) =>
+      access
+        .filter((item) => item.type === type)
+        .map(({ id, write }) => ({ grantedId: id, read: true, write }));
+    const { accessVersion } = await this.send("PUT", `/projects/${projectId}/granted-policies`, {
+      userGrantedPolicyRequests: requests("member"),
+      groupGrantedPolicyRequests: requests("group"),
+      ...(lastKnownAccessVersion !== undefined && { lastKnownAccessVersion }),
+    });
+    return accessVersion;
+  }
+
   // Secrets
 
   async getSecrets(organizationId: string, projectId?: string): Promise<SmSecretListItem[]> {
@@ -158,7 +208,7 @@ export class SecretsManagerService {
       this.decrypt(response.value, key),
       this.decrypt(response.note, key),
     ]);
-    return { ...item, value, note, valueFromVault: response.valueFromVault };
+    return { ...item, value, note, valueFromVault: response.valueFromVault === true };
   }
 
   async createSecret(organizationId: string, input: SmSecretInput): Promise<void> {
@@ -211,7 +261,7 @@ export class SecretsManagerService {
         date: version.versionDate,
         editorMachineAccountId: version.editorServiceAccountId,
         editorOrganizationUserId: version.editorOrganizationUserId,
-        fromVault: version.fromVault,
+        fromVault: version.fromVault === true,
       })),
     );
   }
@@ -578,12 +628,16 @@ export class SecretsManagerService {
           projects: [project],
           creationDate,
           link,
+          connected,
+          write,
           expiryDate,
         } = secrets[index];
         return {
           ...entry,
           creationDate,
-          link: link && (await this.toLink(link, key)),
+          link: link ? await this.toLink(link, key) : null,
+          connected: connected === true || !!link,
+          write: write === true,
           expiryDate: expiryDate ? parseExpiryDate(await this.decrypt(expiryDate, key)) : null,
           project: project
             ? { id: project.id, name: (await projectNames.get(project.id)) ?? "" }

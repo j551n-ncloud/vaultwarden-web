@@ -50,10 +50,16 @@ export class ProjectsComponent extends SmListComponent<ProjectRow> {
   }
 
   protected async add() {
+    if (!this.rights().manage) {
+      return;
+    }
     await this.openDialog();
   }
 
   protected async edit(project: ProjectRow) {
+    if (!this.rights().manage) {
+      return;
+    }
     await this.openDialog(project);
   }
 
@@ -68,7 +74,7 @@ export class ProjectsComponent extends SmListComponent<ProjectRow> {
   }
 
   protected async delete(projects: ProjectRow[]) {
-    if (projects.length === 0) {
+    if (projects.length === 0 || !this.rights().manage) {
       return;
     }
     const one = projects.length === 1;

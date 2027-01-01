@@ -88,10 +88,10 @@ export class SecretSyncService {
       complete: true,
     };
     const listed: SmSecretListItem[] = [];
-    for (const { id, enabled, canAccessSecretsManager } of organizations) {
+    for (const { id, enabled, canAccessSecretsManager, isAdmin } of organizations) {
       if (enabled && canAccessSecretsManager) {
         try {
-          await this.syncOrganization(id, userId, result, listed);
+          await this.syncOrganization(id, userId, isAdmin, result, listed);
         } catch (error) {
           // The other organizations don't depend on it
           result.complete = false;
@@ -110,12 +110,14 @@ export class SecretSyncService {
   private async syncOrganization(
     organizationId: string,
     userId: UserId,
+    isAdmin: boolean,
     result: SyncResult,
     listed: SmSecretListItem[],
   ) {
     const secrets = await this.secretsManagerService.getSecrets(organizationId);
     listed.push(...secrets);
-    const toCompare = secrets.filter(({ link }) => mayDiffer(link));
+    // A member only lists them, for the certificates: they load no value and write nothing
+    const toCompare = isAdmin ? secrets.filter(({ link }) => mayDiffer(link)) : [];
     if (toCompare.length === 0) {
       return;
     }

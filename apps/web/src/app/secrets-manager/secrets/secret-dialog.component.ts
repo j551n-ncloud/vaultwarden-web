@@ -38,6 +38,7 @@ import {
   SmSecretLink,
 } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { NO_RIGHTS, SmRightsService } from "../shared/sm-rights";
 import { FIELD_KEYS, getVaultValue, isReadable } from "../shared/vault-value";
 
 import { createSecretsFromVault } from "./secrets-from-vault-dialog.component";
@@ -80,6 +81,7 @@ export class SecretDialogComponent {
   private readonly passwordRepromptService = inject(PasswordRepromptService);
   private readonly secretCopyService = inject(SecretCopyService);
   private readonly secretsManagerService = inject(SecretsManagerService);
+  private readonly smRightsService = inject(SmRightsService);
   private readonly toastService = inject(ToastService);
   private readonly validationService = inject(ValidationService);
 
@@ -87,6 +89,12 @@ export class SecretDialogComponent {
   protected readonly projects = signal<SmProject[]>([]);
   protected readonly secret = signal<SmSecret | undefined>(undefined);
   protected readonly valueShown = signal(false);
+  protected readonly rights = signal(NO_RIGHTS);
+  /** A member with read only, or with a connected secret. Never a new secret. */
+  protected readonly readOnly = computed(() => {
+    const secret = this.secret();
+    return secret != null && !this.rights().mayWrite(secret);
+  });
   protected readonly damaged = computed(() => {
     const secret = this.secret();
     return secret != null && [secret.originalName, secret.value, secret.note].includes(null);
@@ -125,6 +133,9 @@ export class SecretDialogComponent {
 
   /** What the line below the value says, `null` without one. */
   protected readonly connection = computed(() => {
+    if (!this.rights().connect) {
+      return null;
+    }
     const newPick = this.newPick();
     if (newPick) {
       return this.connectedWith(newPick.cipher, newPick.link!);
@@ -173,15 +184,22 @@ export class SecretDialogComponent {
   private async load() {
     const { organizationId, secretId } = this.data;
     try {
-      const [projects, secret] = await Promise.all([
+      const [rights, projects, secret] = await Promise.all([
+        this.smRightsService.rights(organizationId),
         this.secretsManagerService.getProjects(organizationId),
         secretId ? this.secretsManagerService.getSecret(organizationId, secretId) : undefined,
       ]);
+      this.rights.set(rights);
+      // Members can only put a secret into a project they can write to, and not into none
+      const offered = projects.filter((project) => rights.mayWrite(project));
+      if (!rights.manage) {
+        this.form.controls.projectId.addValidators(Validators.required);
+      }
       const compare = this.i18nService.collator?.compare;
-      this.projects.set(projects.sort((a, b) => compare?.(a.name, b.name) ?? 0));
+      this.projects.set(offered.sort((a, b) => compare?.(a.name, b.name) ?? 0));
       if (secret) {
         this.secret.set(secret);
-        if (secret.link) {
+        if (secret.link && rights.connect) {
           void this.loadEntry(secret.link.cipherId);
         }
         this.form.setValue({
@@ -200,7 +218,7 @@ export class SecretDialogComponent {
           value.clearValidators();
           value.updateValueAndValidity();
         }
-      } else if (projects.every(({ id }) => id !== this.form.value.projectId)) {
+      } else if (offered.every(({ id }) => id !== this.form.value.projectId)) {
         this.form.controls.projectId.setValue(null);
       }
       this.loading.set(false);
@@ -221,6 +239,9 @@ export class SecretDialogComponent {
   }
 
   protected async chooseFromVault() {
+    if (this.loading() || !this.rights().connect) {
+      return;
+    }
     const { organizationId, secretId } = this.data;
     const dialog = openVaultPickerDialog(this.dialogService, {
       organizationId,
@@ -252,7 +273,12 @@ export class SecretDialogComponent {
   protected async useVaultValue() {
     const link = this.secret()?.link;
     const cipher = this.savedEntry();
-    if (!link || !cipher || !(await this.passwordRepromptService.passwordRepromptCheck(cipher))) {
+    if (
+      !this.rights().connect ||
+      !link ||
+      !cipher ||
+      !(await this.passwordRepromptService.passwordRepromptCheck(cipher))
+    ) {
       return;
     }
     const value = getVaultValue(cipher, link);
@@ -276,6 +302,9 @@ export class SecretDialogComponent {
   }
 
   protected disconnect() {
+    if (!this.rights().connect) {
+      return;
+    }
     this.picked.update((picked) => picked && { ...picked, link: null });
     this.disconnected.set(true);
     this.form.controls.value.markAsDirty();
@@ -301,7 +330,7 @@ export class SecretDialogComponent {
 
   protected readonly submit = async () => {
     this.form.markAllAsTouched();
-    if (this.loading() || this.guard.saving() || this.form.invalid) {
+    if (this.loading() || this.readOnly() || this.guard.saving() || this.form.invalid) {
       return;
     }
     const secret = this.secret();

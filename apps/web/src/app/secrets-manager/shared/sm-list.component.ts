@@ -18,6 +18,8 @@ import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.servic
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { DialogService, TableDataSource, ToastService } from "@bitwarden/components";
 
+import { NO_RIGHTS, SmRightsService } from "./sm-rights";
+
 type Row = { id: string; name: string; checked?: boolean };
 
 /** What the lists of secrets, projects, machine accounts and the trash have in common. */
@@ -29,6 +31,15 @@ export abstract class SmListComponent<T extends Row> implements OnInit {
   protected readonly toastService = inject(ToastService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly validationService = inject(ValidationService);
+  protected readonly rightsService = inject(SmRightsService);
+
+  /** What the templates are built on. */
+  protected readonly rights = toSignal(
+    this.route.params.pipe(
+      switchMap(({ organizationId }) => this.rightsService.rights$(organizationId)),
+    ),
+    { initialValue: NO_RIGHTS },
+  );
 
   protected readonly state = signal<"loading" | "loaded" | "failed">("loading");
   protected readonly dataSource = new TableDataSource<T>();

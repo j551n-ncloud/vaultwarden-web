@@ -10,7 +10,10 @@ export interface SmEntry {
   revisionDate: string;
 }
 
-export type SmProject = SmEntry;
+export interface SmProject extends SmEntry {
+  /** Whether the user may create and change secrets in it. */
+  write?: boolean;
+}
 
 /** Which value of a vault entry. A custom field is found by its name. */
 export type SmLinkField = "password" | "username" | "privateKey" | "notes" | "custom";
@@ -51,6 +54,10 @@ export interface SmSecretListItem extends SmEntry {
   creationDate: string;
   project: { id: string; name: string } | null;
   link: SmSecretLink | null;
+  /** Connected to a vault entry. Members only get to know this, and nothing else of the connection. */
+  connected?: boolean;
+  /** What the server says about changing it, see `SmRights.mayWrite`. */
+  write?: boolean;
   /** When the first certificate in the value runs out, `null` without one or when it can't be read. */
   expiryDate: Date | null;
 }
@@ -96,6 +103,20 @@ export interface SmProjectAccess {
 export interface SmProjectAccessList {
   access: SmProjectAccess[];
   mayChangeVault: boolean;
+  /** Changes with the access, for noticing that somebody else changed it. */
+  version: string;
+}
+
+/** A member or group with access to a project. */
+export interface SmPersonAccess {
+  type: "member" | "group";
+  /** Of the membership or the group. */
+  id: string;
+  write: boolean;
+}
+
+export interface SmPeopleAccessList {
+  access: SmPersonAccess[];
   /** Changes with the access, for noticing that somebody else changed it. */
   version: string;
 }

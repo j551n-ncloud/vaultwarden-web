@@ -3,6 +3,7 @@ import { mock } from "jest-mock-extended";
 import { BehaviorSubject, of } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
@@ -13,8 +14,9 @@ import { DIALOG_DATA, DialogRef, DialogService, ToastService } from "@bitwarden/
 import { PasswordRepromptService } from "@bitwarden/vault";
 
 import { SecretCopyService } from "../shared/secret-copy.service";
-import { SmSecret, SmSecretLink } from "../shared/secrets-manager.models";
+import { SmProject, SmSecret, SmSecretLink } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { SmRights, SmRightsService } from "../shared/sm-rights";
 
 import { SecretDialogComponent } from "./secret-dialog.component";
 
@@ -57,9 +59,12 @@ describe("secret dialog", () => {
   const secretsManagerService = mock<SecretsManagerService>();
   const passwordRepromptService = mock<PasswordRepromptService>();
 
+  let admin: boolean;
+  beforeEach(() => (admin = true));
+
   /** Without the template, only what it would call. */
-  async function open(secret?: Partial<SmSecret>) {
-    secretsManagerService.getProjects.mockResolvedValue([]);
+  async function open(secret?: Partial<SmSecret>, projects: SmProject[] = [], projectId?: string) {
+    secretsManagerService.getProjects.mockResolvedValue([...projects]);
     secretsManagerService.getSecret.mockResolvedValue({
       id: "s1",
       organizationId: "o1",
@@ -72,9 +77,13 @@ describe("secret dialog", () => {
     } as SmSecret);
     TestBed.configureTestingModule({
       providers: [
-        { provide: DIALOG_DATA, useValue: { organizationId: "o1", secretId: secret && "s1" } },
+        {
+          provide: DIALOG_DATA,
+          useValue: { organizationId: "o1", secretId: secret && "s1", projectId },
+        },
         { provide: DialogRef, useValue: mock<DialogRef>() },
         { provide: SecretsManagerService, useValue: secretsManagerService },
+        { provide: SmRightsService, useValue: { rights: async () => new SmRights(admin) } },
         { provide: PasswordRepromptService, useValue: passwordRepromptService },
         {
           provide: AccountService,
@@ -225,6 +234,82 @@ describe("secret dialog", () => {
       note: "",
       projectId: null,
       link: newLink,
+    });
+  });
+
+  describe("for a member", () => {
+    const apps = { id: "p1", name: "Apps", originalName: "Apps", write: true } as SmProject;
+    const logs = { id: "p2", name: "Logs", originalName: "Logs", write: false } as SmProject;
+
+    async function openAsMember(
+      secret?: Partial<SmSecret>,
+      projects = [apps, logs],
+      projectId?: string,
+    ) {
+      admin = false;
+      jest.clearAllMocks();
+      return await open(secret, projects, projectId);
+    }
+
+    it.each([{ write: false }, { write: true, connected: true }])(
+      "is read only and saves nothing with %j",
+      async (changes) => {
+        const dialog = await openAsMember({ originalName: "NAME", ...changes });
+        dialog.form.controls.value.setValue("other");
+
+        await dialog.submit();
+
+        expect(dialog.readOnly()).toBe(true);
+        expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
+      },
+    );
+
+    it("offers only projects with write, and none of the vault", async () => {
+      const dialog = await openAsMember(undefined, [apps, logs], "p2");
+
+      expect(dialog.projects()).toEqual([apps]);
+      expect(dialog.form.controls.projectId.value).toBeNull();
+      await dialog.chooseFromVault();
+      expect(TestBed.inject(DialogService).open).not.toHaveBeenCalled();
+    });
+
+    it("creates nothing without a project", async () => {
+      const dialog = await openAsMember();
+      dialog.form.controls.name.setValue("NAME");
+      dialog.form.controls.value.setValue("value");
+
+      await dialog.submit();
+
+      expect(secretsManagerService.createSecret).not.toHaveBeenCalled();
+    });
+
+    it("creates a secret without a link", async () => {
+      const dialog = await openAsMember(undefined, [apps], "p1");
+      dialog.form.controls.name.setValue("NAME");
+      dialog.form.controls.value.setValue("value");
+
+      await dialog.submit();
+
+      const [[, input]] = secretsManagerService.createSecret.mock.calls;
+      expect(input).not.toHaveProperty("link");
+      expect(input.projectId).toBe("p1");
+    });
+
+    it("sends only what changed, never a link, and survives a refusal", async () => {
+      const dialog = await openAsMember({
+        originalName: "NAME",
+        write: true,
+        project: { id: "p1", name: "Apps" },
+      });
+      const refused = new ErrorResponse(null, 404);
+      secretsManagerService.updateSecret.mockRejectedValue(refused);
+      dialog.disconnect();
+      dialog.form.controls.value.setValue("other");
+
+      await expect(dialog.submit()).rejects.toBe(refused);
+
+      expect(secretsManagerService.updateSecret.mock.calls[0][1]).toEqual({ value: "other" });
+      expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
     });
   });
 });

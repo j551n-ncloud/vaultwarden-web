@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
@@ -13,6 +13,7 @@ import { SecretCopyService } from "../shared/secret-copy.service";
 import { SmSecret, SmSecretListItem } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { SmNamesService } from "../shared/sm-names.service";
+import { NO_RIGHTS, SmRightsService } from "../shared/sm-rights";
 
 import { SecretHistoryRow, secretHistory } from "./secret-history";
 import { isTooLong, linkTo, loadCiphers, newerVaultValue } from "./vault-entry";
@@ -35,6 +36,7 @@ export class SecretVersionsDialogComponent {
   private readonly passwordRepromptService = inject(PasswordRepromptService);
   private readonly secretCopyService = inject(SecretCopyService);
   private readonly secretsManagerService = inject(SecretsManagerService);
+  private readonly smRightsService = inject(SmRightsService);
   private readonly smNamesService = inject(SmNamesService);
   private readonly toastService = inject(ToastService);
   private readonly validationService = inject(ValidationService);
@@ -43,6 +45,12 @@ export class SecretVersionsDialogComponent {
   protected readonly saving = signal(false);
   /** As it is now, the list could be older. */
   private readonly current = signal<SmSecret | undefined>(undefined);
+  protected readonly rights = signal(NO_RIGHTS);
+  /** Whether a value can be restored or taken from the vault. */
+  protected readonly mayWrite = computed(() => {
+    const secret = this.current();
+    return secret != null && this.rights().mayWrite(secret);
+  });
   /** Only when it has a newer value than the secret. */
   private readonly entry = signal<CipherView | undefined>(undefined);
   private readonly passwordGiven = signal(false);
@@ -54,23 +62,43 @@ export class SecretVersionsDialogComponent {
   private async load() {
     const { organizationId, id } = this.secret;
     try {
-      const [versions, secret, members, machineAccounts] = await Promise.all([
+      const rights = await this.smRightsService.rights(organizationId);
+      // Members get no names: the server refuses these lists to them, and at an official path that logs them out
+      const names = rights.manage
+        ? Promise.all([
+            this.smNamesService.members(organizationId),
+            this.smNamesService.machineAccounts(organizationId),
+          ])
+        : null;
+      const [versions, secret, editors] = await Promise.all([
         this.secretsManagerService.getSecretVersions(this.secret),
         this.secretsManagerService.getSecret(organizationId, id),
-        this.smNamesService.members(organizationId),
-        this.smNamesService.machineAccounts(organizationId),
+        names,
       ]);
+      this.rights.set(rights);
       this.current.set(secret);
+      const setBy = ({ fromVault, editor }: SecretHistoryRow) => {
+        if (editors == null) {
+          return "";
+        }
+        if (fromVault) {
+          return this.i18nService.t("smCopiedFromVault");
+        }
+        if (!editor) {
+          return "-";
+        }
+        const [members, machineAccounts] = editors;
+        return (
+          machineAccounts.get(editor.editorMachineAccountId ?? "") ??
+          members.byMemberId.get(editor.editorOrganizationUserId ?? "") ??
+          this.i18nService.t("unknown")
+        );
+      };
+      const vault = rights.connect ? await this.loadVaultValue(secret) : undefined;
       this.rows.set(
-        secretHistory(secret, versions, await this.loadVaultValue(secret)).map((row) => ({
+        secretHistory(secret, versions, vault).map((row) => ({
           ...row,
-          setBy: row.fromVault
-            ? this.i18nService.t("smCopiedFromVault")
-            : row.editor
-              ? (machineAccounts.get(row.editor.editorMachineAccountId ?? "") ??
-                members.byMemberId.get(row.editor.editorOrganizationUserId ?? "") ??
-                this.i18nService.t("unknown"))
-              : "-",
+          setBy: setBy(row),
           shown: false,
         })),
       );
@@ -122,6 +150,9 @@ export class SecretVersionsDialogComponent {
 
   protected async useVaultValue(row: HistoryRow) {
     const value = row.value!;
+    if (!this.mayWrite()) {
+      return;
+    }
     if (isTooLong(value)) {
       this.toastService.showToast({
         variant: "error",
@@ -140,6 +171,9 @@ export class SecretVersionsDialogComponent {
   }
 
   protected async restore({ versionId }: HistoryRow) {
+    if (!this.mayWrite()) {
+      return;
+    }
     const confirmed = await this.dialogService.openSimpleDialog({
       title: { key: "restoreVersionConfirmTitle" },
       content: { key: "restoreVersionConfirmMessage" },

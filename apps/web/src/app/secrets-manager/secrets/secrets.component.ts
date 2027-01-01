@@ -1,8 +1,8 @@
 import { ScrollingModule } from "@angular/cdk/scrolling";
-import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
-import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
+import { takeUntilDestroyed, toSignal } from "@angular/core/rxjs-interop";
 import { Params } from "@angular/router";
-import { lastValueFrom } from "rxjs";
+import { lastValueFrom, map } from "rxjs";
 
 import { NoResults } from "@bitwarden/assets/svg";
 import {
@@ -52,6 +52,20 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
   protected readonly project = signal<SmProject | undefined>(undefined);
   protected readonly mayDiffer = mayDiffer;
   protected readonly expiryState = expiryState;
+  /** For members: whether there is a project they can write to. */
+  private readonly writableProject = signal(false);
+  private readonly projectId = toSignal(this.route.params.pipe(map(({ projectId }) => projectId)));
+  /** In a project, that one has to be writable. */
+  protected readonly canCreate = computed(() => {
+    const rights = this.rights();
+    if (rights.manage) {
+      return true;
+    }
+    return this.projectId() == null ? this.writableProject() : rights.mayWrite(this.project());
+  });
+  protected readonly anyWritable = computed(
+    () => this.rights().manage || this.rows().some((secret) => this.rights().mayWrite(secret)),
+  );
 
   constructor() {
     super();
@@ -64,11 +78,19 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
     if (this.project()?.id !== projectId) {
       this.project.set(undefined);
     }
+    const getProjects = () => this.secretsManagerService.getProjects(organizationId);
     if (projectId == null) {
-      return await this.secretsManagerService.getSecrets(organizationId);
+      const { manage } = await this.rightsService.rights(organizationId);
+      // A member needs the projects to know where they can create secrets. Without them: nowhere
+      const [projects, secrets] = await Promise.all([
+        manage ? [] : getProjects().catch((): SmProject[] => []),
+        this.secretsManagerService.getSecrets(organizationId),
+      ]);
+      this.writableProject.set(projects.some(({ write }) => write));
+      return secrets;
     }
     const [projects, secrets] = await Promise.all([
-      this.secretsManagerService.getProjects(organizationId),
+      getProjects(),
       this.secretsManagerService.getSecrets(organizationId, projectId),
     ]);
     // By now, another project may be open
@@ -82,6 +104,9 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
     this.i18nService.collator?.compare(a.project?.name ?? "", b.project?.name ?? "") ?? 0;
 
   protected async add() {
+    if (!this.canCreate()) {
+      return;
+    }
     const dialog = openSecretDialog(this.dialogService, {
       organizationId: this.organizationId,
       projectId: this.route.snapshot.params.projectId,
@@ -112,6 +137,9 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
   }
 
   protected sync() {
+    if (!this.rights().connect) {
+      return;
+    }
     this.secretSyncPromptService.askAgain();
   }
 
@@ -127,7 +155,8 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
     await this.secretCopyService.copy(Promise.resolve(secret.originalName), "name");
   }
 
-  protected async delete(secrets: SecretRow[]) {
+  protected async delete(chosen: SecretRow[]) {
+    const secrets = chosen.filter((secret) => this.rights().mayWrite(secret));
     if (secrets.length === 0) {
       return;
     }

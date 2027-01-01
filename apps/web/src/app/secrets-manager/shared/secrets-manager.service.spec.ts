@@ -127,4 +127,53 @@ describe("SecretsManagerService", () => {
 
     await expect(service.deleteSecretsPermanently("o1", secrets)).rejects.toThrow(message);
   });
+
+  const response = (changes = {}) => ({
+    id: "s1",
+    organizationId: "o1",
+    key: "NAME",
+    revisionDate: "1",
+    creationDate: "1",
+    projects: [] as unknown[],
+    expiryDate: null as string | null,
+    link: null as unknown,
+    ...changes,
+  });
+
+  it("takes write and connected only when the server says so", async () => {
+    apiService.send.mockResolvedValue({
+      secrets: [response(), response({ write: true, connected: true })],
+    });
+
+    const secrets = await service.getSecrets("o1");
+
+    expect(secrets.map(({ write, connected }) => [write, connected])).toEqual([
+      [false, false],
+      [true, true],
+    ]);
+  });
+
+  it("reads and replaces the access of members and groups without a request which can log out", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send.mockResolvedValue({
+      userGrantedPolicies: [{ organizationUserId: "u", read: true, write: false }],
+      groupGrantedPolicies: [{ groupId: "g", read: true, write: true }],
+      accessVersion: "1",
+    });
+
+    const { access, version } = await service.getPeopleAccess("p1");
+    await service.setPeopleAccess("p1", access, version);
+
+    expect(
+      apiService.send.mock.calls.map(([method, path, , authed]) => [method, path, authed]),
+    ).toEqual([
+      ["GET", "/projects/p1/granted-policies", false],
+      ["PUT", "/projects/p1/granted-policies", false],
+    ]);
+    expect(apiService.send.mock.calls[1][2]).toEqual({
+      userGrantedPolicyRequests: [{ grantedId: "u", read: true, write: false }],
+      groupGrantedPolicyRequests: [{ grantedId: "g", read: true, write: true }],
+      lastKnownAccessVersion: "1",
+    });
+  });
 });

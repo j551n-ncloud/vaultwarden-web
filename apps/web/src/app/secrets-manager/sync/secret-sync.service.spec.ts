@@ -89,6 +89,7 @@ describe("SecretSyncService", () => {
   let cipherService: MockProxy<CipherService>;
   let logService: MockProxy<LogService>;
   let secretsManagerService: MockProxy<SecretsManagerService>;
+  let member: boolean;
 
   const given = (secrets: SmSecret[], entries: CipherView[]) => {
     secretsManagerService.getSecrets.mockResolvedValue(secrets);
@@ -112,11 +113,12 @@ describe("SecretSyncService", () => {
     logService = mock<LogService>();
     secretsManagerService = mock<SecretsManagerService>();
     const organizationService = mock<OrganizationService>();
-    organizationService.organizations$.mockReturnValue(
+    member = false;
+    organizationService.organizations$.mockImplementation(() =>
       of([
         { id: "member only", enabled: true, canAccessSecretsManager: false },
         { id: "disabled", enabled: false, canAccessSecretsManager: true },
-        { id: organizationId, enabled: true, canAccessSecretsManager: true },
+        { id: organizationId, enabled: true, canAccessSecretsManager: true, isAdmin: !member },
       ] as any),
     );
     TestBed.configureTestingModule({
@@ -378,5 +380,29 @@ describe("SecretSyncService", () => {
       ]);
       expect(cipherService.updateWithServer).not.toHaveBeenCalled();
     });
+  });
+
+  it("loads no value, writes nothing and asks nothing for a member, whatever the list says", async () => {
+    member = true;
+    const entry = Object.assign(new CipherView(), { id: "entry" });
+    // The server sends members no link, this one would be against the contract
+    given(
+      [
+        {
+          id: "secret",
+          name: "NAME",
+          expiryDate: null,
+          link: { state: "vaultChanged" },
+        } as SmSecret,
+      ],
+      [entry],
+    );
+
+    expect(await service.sync()).toEqual(nothing);
+
+    expect(secretsManagerService.getSecret).not.toHaveBeenCalled();
+    expect(secretsManagerService.updateSecret).not.toHaveBeenCalled();
+    expect(apiService.send).not.toHaveBeenCalled();
+    expect(cipherService.cipherViews$).not.toHaveBeenCalled();
   });
 });

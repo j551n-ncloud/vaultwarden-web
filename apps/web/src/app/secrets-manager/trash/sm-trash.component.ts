@@ -1,5 +1,5 @@
 import { ScrollingModule } from "@angular/cdk/scrolling";
-import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
+import { ChangeDetectionStrategy, Component, computed, inject } from "@angular/core";
 import { Params } from "@angular/router";
 
 import { EmptyTrash } from "@bitwarden/assets/svg";
@@ -24,12 +24,16 @@ export class SmTrashComponent extends SmListComponent<TrashRow> {
   private readonly secretsManagerService = inject(SecretsManagerService);
 
   protected readonly emptyIcon = EmptyTrash;
+  protected readonly anyWritable = computed(() =>
+    this.rows().some((secret) => this.rights().mayWrite(secret)),
+  );
 
   protected async load({ organizationId }: Params): Promise<TrashRow[]> {
     return await this.secretsManagerService.getTrash(organizationId);
   }
 
-  protected async restore(secrets: TrashRow[]) {
+  protected async restore(chosen: TrashRow[]) {
+    const secrets = chosen.filter((secret) => this.rights().mayWrite(secret));
     if (secrets.length === 0) {
       return;
     }
@@ -44,7 +48,7 @@ export class SmTrashComponent extends SmListComponent<TrashRow> {
   }
 
   protected async deletePermanently(secrets: TrashRow[]) {
-    if (secrets.length === 0) {
+    if (secrets.length === 0 || !this.rights().manage) {
       return;
     }
     const one = secrets.length === 1;

@@ -16,6 +16,8 @@ const MESSAGE_KEYS: Record<number, string> = {
   [EventType.ServiceAccount_TokenRevoked]: "smEventTokenRevoked",
   [EventType.ServiceAccount_AccessChanged]: "smEventAccessChanged",
   [EventType.ServiceAccount_Renamed]: "smEventMachineAccountRenamed",
+  // ProjectAccessChanged, only the fork writes it
+  [2290]: "smEventProjectAccessChanged",
 };
 
 export const smEventMessageKey = (type: number): string => MESSAGE_KEYS[type] ?? "smEventOther";
