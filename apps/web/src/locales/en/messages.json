@@ -22557,6 +22557,9 @@
   "smSwitchNotShown": {
     "message": "The Secrets Manager was switched, but your vault could not be synced. Sync your vault and reload the page."
   },
+  "smEventMemberAccessChanged": {
+    "message": "Changed whether a member can use Secrets Manager"
+  },
   "smEventSwitched": {
     "message": "Switched the Secrets Manager on or off"
   },
