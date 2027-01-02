@@ -278,6 +278,11 @@ export class InviteMembersDialogComponent {
   private readonly formTypeValue = toSignal(this.formGroup.controls.type.valueChanges, {
     initialValue: this.formGroup.value.type ?? OrganizationUserType.User,
   });
+
+  /** Vaultwarden: an Owner or Admin has the Secrets Manager by the role, the box is not for them. */
+  protected readonly smByRole = computed(() =>
+    [OrganizationUserType.Owner, OrganizationUserType.Admin].includes(this.formTypeValue()),
+  );
   protected readonly customUserTypeSelected = computed(
     () => this.formTypeValue() === OrganizationUserType.Custom,
   );

@@ -20,6 +20,8 @@ const MESSAGE_KEYS: Record<number, string> = {
   [2290]: "smEventProjectAccessChanged",
   // The Secrets Manager was switched on or off, only the fork writes it
   [2291]: "smEventSwitched",
+  // The check box "can access Secrets Manager" of a member was changed, only the fork writes it
+  [2292]: "smEventMemberAccessChanged",
 };
 
 export const smEventMessageKey = (type: number): string => MESSAGE_KEYS[type] ?? "smEventOther";

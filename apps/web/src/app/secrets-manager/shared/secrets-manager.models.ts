@@ -115,6 +115,8 @@ export interface SmPersonAccess {
   write: boolean;
   /** Only when saving: the server refuses the list when the member or group has another name by now. */
   expectedName?: string;
+  /** Only from the server, for a member: the entry does nothing while the member may not use the Secrets Manager. */
+  notAllowed?: true;
 }
 
 /** A member or group who loses access, with the name which was shown. */

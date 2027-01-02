@@ -79,7 +79,21 @@
               ></bit-option>
             </bit-select>
           </bit-form-field>
-          <!-- Vaultwarden: no choice for the Secrets Manager here, Owners and Admins have access -->
+          <!-- Vaultwarden: given per member, and always there for an Owner or Admin -->
+          @if (organization.useSecretsManager) {
+            <bit-form-control>
+              <input
+                type="checkbox"
+                [disabled]="readonly || smByRole() || null"
+                bitCheckbox
+                formControlName="accessSecretsManager"
+              />
+              <bit-label>{{ "userAccessSecretsManagerGA" | i18n }}</bit-label>
+              @if (smByRole()) {
+                <bit-hint>{{ "smAccessByRole" | i18n }}</bit-hint>
+              }
+            </bit-form-control>
+          }
           @if (organization.usePam && privilegedControlsEnabled()) {
             <bit-form-control>
               <input

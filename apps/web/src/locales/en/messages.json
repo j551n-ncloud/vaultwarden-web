@@ -22518,6 +22518,23 @@
   "smOffText": {
     "message": "Switch it on to store secrets for machines. Only an Owner can do this."
   },
+  "smAccessByRole": {
+    "message": "Owners and Admins always have access to Secrets Manager."
+  },
+  "smHasAccess": {
+    "message": "Secrets Manager",
+    "description": "A mark behind a member in the member list: this member can use the Secrets Manager"
+  },
+  "smNotAllowedMark": {
+    "message": "No Secrets Manager",
+    "description": "A mark at a member in the access list of a project: this member may not use the Secrets Manager"
+  },
+  "smNotAllowed": {
+    "message": "Not allowed to use Secrets Manager. Change this in Members."
+  },
+  "smOnText": {
+    "message": "The Secrets Manager is on for this organization. Only an Owner can switch it off."
+  },
   "smOffMark": {
     "message": "off",
     "description": "Behind an organization in a list: its Secrets Manager is off"
@@ -22539,6 +22556,9 @@
   },
   "smSwitchNotShown": {
     "message": "The Secrets Manager was switched, but your vault could not be synced. Sync your vault and reload the page."
+  },
+  "smEventMemberAccessChanged": {
+    "message": "Changed whether a member can use Secrets Manager"
   },
   "smEventSwitched": {
     "message": "Switched the Secrets Manager on or off"

@@ -302,6 +302,34 @@ describe("SecretsManagerService", () => {
     });
   });
 
+  it("marks a member who may not use the Secrets Manager, and never sends the mark", async () => {
+    apiService.getActiveBearerToken.mockResolvedValue("token");
+    apiService.send.mockResolvedValue({
+      userGrantedPolicies: [
+        { organizationUserId: "old", read: true, write: false },
+        { organizationUserId: "yes", read: true, write: false, allowed: true },
+        { organizationUserId: "no", read: true, write: true, allowed: false },
+      ],
+      groupGrantedPolicies: [{ groupId: "g", read: true, write: true, allowed: false }],
+      accessVersion: "1",
+    });
+
+    const { access, version } = await service.getPeopleAccess("o1", "p1");
+    await service.setPeopleAccess("o1", "p1", access, version);
+
+    expect(access.map(({ id, notAllowed }) => [id, notAllowed])).toEqual([
+      ["old", undefined],
+      ["yes", undefined],
+      ["no", true],
+      ["g", undefined],
+    ]);
+    expect(apiService.send.mock.calls[1][2].userGrantedPolicyRequests).toEqual([
+      { grantedId: "old", read: true, write: false },
+      { grantedId: "yes", read: true, write: false },
+      { grantedId: "no", read: true, write: true },
+    ]);
+  });
+
   it("sends the expected name only where there is one", async () => {
     apiService.send.mockResolvedValue({ accessVersion: "2" });
 

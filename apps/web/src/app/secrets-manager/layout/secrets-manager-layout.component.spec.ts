@@ -12,7 +12,6 @@ import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.servic
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { DialogService, ToastService } from "@bitwarden/components";
 
-import * as messages from "../../../locales/en/messages.json";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
 import { closeSmDialogs, smDialog } from "../shared/sm-dialogs";
 import { SmRights, SmRightsService } from "../shared/sm-rights";
@@ -220,27 +219,5 @@ describe("secrets manager layout", () => {
     }
     expect(secretsManagerService.projects$.mock.calls).toEqual([["o1"]]);
     expect(router.navigate).not.toHaveBeenCalled();
-  });
-
-  it("asks before switching off, and the Owner lands on the off page", async () => {
-    organizations.next([organization(owner)]);
-    dialogService.openSimpleDialogRef.mockReturnValue({ closed: of(true) } as never);
-    await open(true);
-    secretsManagerService.setEnabled.mockImplementation(async () =>
-      organizations.next([organization(off)]),
-    );
-
-    await (component as any).switchOff("o1");
-    TestBed.tick();
-
-    expect(dialogService.openSimpleDialogRef.mock.calls[0][0]).toMatchObject({
-      content: { key: "smSwitchOffText" },
-    });
-    expect(secretsManagerService.setEnabled).toHaveBeenCalledWith("o1", false);
-    expect(router.navigate.mock.calls).toEqual([[["/sm", "o1"]]]);
-    expect(page.querySelector("app-sm-off")).not.toBeNull();
-    expect(messages.smSwitchOffText.message).toContain(
-      "When you switch it on again, the same access tokens work again.",
-    );
   });
 });

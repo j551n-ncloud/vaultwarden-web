@@ -24,3 +24,21 @@ export function toProjectTree(
   }
   return tree;
 }
+
+/** The projects directly inside this one, with the names the side menu shows for them. */
+export function childProjects(
+  projects: SmProject[],
+  projectId: string,
+  compare: (a: string, b: string) => number,
+): SmProjectNode[] {
+  const find = (nodes: TreeNode<SmProjectNode>[]): TreeNode<SmProjectNode> | undefined => {
+    for (const node of nodes) {
+      const found = node.node.id === projectId ? node : find(node.children);
+      if (found) {
+        return found;
+      }
+    }
+    return undefined;
+  };
+  return find(toProjectTree(projects, compare))?.children.map(({ node }) => node) ?? [];
+}

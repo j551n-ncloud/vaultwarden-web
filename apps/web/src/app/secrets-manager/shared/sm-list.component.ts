@@ -54,7 +54,7 @@ export abstract class SmListComponent<T extends Row> implements OnInit {
   protected readonly rowHeightClass = "tw-h-[50px]";
 
   private readonly refresh$ = new Subject<void>();
-  private readonly search = toSignal(this.searchControl.valueChanges.pipe(debounceTime(200)), {
+  protected readonly search = toSignal(this.searchControl.valueChanges.pipe(debounceTime(200)), {
     initialValue: "",
   });
   protected readonly filteredCount = computed(
