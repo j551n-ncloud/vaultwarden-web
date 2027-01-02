@@ -1,6 +1,7 @@
 import { TestBed } from "@angular/core/testing";
 import { mock, mockReset } from "jest-mock-extended";
 
+import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { DIALOG_DATA, DialogRef, DialogService, ToastService } from "@bitwarden/components";
@@ -16,6 +17,7 @@ describe("machine account dialog", () => {
   const secretsManagerService = mock<SecretsManagerService>();
 
   beforeEach(() => mockReset(secretsManagerService));
+  let destroy: () => void;
 
   const project = (id: string, originalName = id) =>
     ({ id, name: originalName, originalName }) as SmProject;
@@ -55,6 +57,7 @@ describe("machine account dialog", () => {
     });
     const fixture = TestBed.createComponent(MachineAccountDialogComponent);
     await fixture.whenStable();
+    destroy = () => fixture.destroy();
     return fixture.componentInstance as any;
   }
 
@@ -109,6 +112,7 @@ describe("machine account dialog", () => {
       [row("other"), row("Apps"), row("Apps/a")],
       false,
       "1",
+      expect.any(Function),
     );
   });
 
@@ -132,6 +136,7 @@ describe("machine account dialog", () => {
       [row("other"), row("Apps")],
       false,
       "1",
+      expect.any(Function),
     );
   });
 
@@ -144,5 +149,89 @@ describe("machine account dialog", () => {
     await dialog.submit();
 
     expect(secretsManagerService.setProjectAccess).toHaveBeenCalled();
+  });
+
+  it("saves nothing when it was closed while the names were read", async () => {
+    const dialog = await pickApps();
+    let answer: (projects: SmProject[]) => void;
+    secretsManagerService.getProjects.mockReturnValue(new Promise((done) => (answer = done)));
+    const saving = dialog.submit();
+
+    destroy();
+    answer!([project("Apps"), project("Apps/a")]);
+    await saving;
+
+    expect(secretsManagerService.setProjectAccess).not.toHaveBeenCalled();
+  });
+
+  it("tells a write which waits not to send once it was closed, and shows nothing", async () => {
+    const dialog = await pickApps();
+    let wanted: () => boolean;
+    let refuse: () => void;
+    secretsManagerService.setProjectAccess.mockImplementation(
+      (_, __, ___, ____, stillWanted) =>
+        new Promise((_, reject) => {
+          wanted = stillWanted!;
+          refuse = () => reject(new Error("not wanted"));
+        }),
+    );
+    const saving = dialog.submit();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(wanted!()).toBe(true);
+
+    destroy();
+    expect(wanted!()).toBe(false);
+    refuse!();
+
+    await expect(saving).resolves.toBeUndefined();
+  });
+
+  it("does not set the access after it was closed during the rename", async () => {
+    const dialog = await pickApps();
+    secretsManagerService.renameMachineAccount.mockImplementation(async () => destroy());
+    dialog.form.controls.name.setValue("deploy");
+
+    await dialog.submit();
+
+    expect(secretsManagerService.renameMachineAccount).toHaveBeenCalled();
+    expect(secretsManagerService.setProjectAccess).not.toHaveBeenCalled();
+  });
+
+  it("says that only the name was saved when the access fails", async () => {
+    const dialog = await pickApps();
+    secretsManagerService.setProjectAccess.mockRejectedValue(new Error("offline"));
+    dialog.form.controls.name.setValue("deploy");
+
+    await dialog.submit();
+
+    expect(dialog.notice()).toBe("smNameSavedAccessNot");
+    expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+    expect(TestBed.inject(ValidationService).showError).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["ci", "smMachineAccessChanged"],
+    ["deploy", "smNameSavedAccessChanged"],
+  ])("shows the access of now after a conflict, and saves nothing (%s)", async (name, notice) => {
+    const dialog = await pickApps();
+    secretsManagerService.setProjectAccess.mockRejectedValue(new ErrorResponse(null, 409));
+    secretsManagerService.getProjectAccess.mockResolvedValue({
+      access: [{ projectId: "Apps/a", write: true }],
+      mayChangeVault: true,
+      version: "7",
+    });
+    dialog.form.controls.name.setValue(name);
+
+    await dialog.submit();
+
+    expect(secretsManagerService.setProjectAccess).toHaveBeenCalledTimes(1);
+    expect(dialog.access()).toEqual([{ projectId: "Apps/a", write: true }]);
+    expect(dialog.form.getRawValue().mayChangeVault).toBe(true);
+    expect(dialog.notice()).toBe(notice);
+    expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+
+    // Nothing is sent again by itself, and nothing of before
+    await dialog.submit();
+    expect(secretsManagerService.setProjectAccess).toHaveBeenCalledTimes(1);
   });
 });

@@ -24,7 +24,9 @@ import { PasswordRepromptService } from "@bitwarden/vault";
 
 import { SharedModule } from "../../shared";
 import { SmLinkField, SmLinkInput } from "../shared/secrets-manager.models";
+import { dialogOwner, smDialog } from "../shared/sm-dialogs";
 import { FIELD_KEYS, getVaultValue, isReadable } from "../shared/vault-value";
+import { visibleText } from "../shared/visible-text";
 
 import { isTooLong, linkTo, loadCiphers } from "./vault-entry";
 
@@ -58,6 +60,9 @@ export interface PickedField extends VaultPick {
 interface PickerEntry {
   cipher: CipherView;
   detail: string;
+  /** With what can't be seen written out. The search reads the ones above. */
+  name: string;
+  shownDetail: string;
 }
 
 interface PickerField {
@@ -109,6 +114,7 @@ export class VaultPickerDialogComponent {
   protected readonly shown = computed(() => this.matches().slice(0, MAX_SHOWN));
 
   protected readonly chosen = signal<CipherView | undefined>(undefined);
+  protected readonly chosenName = computed(() => visibleText(this.chosen()?.name ?? ""));
   protected readonly fields = computed(() => {
     const cipher = this.chosen();
     return cipher ? this.toFields(cipher) : [];
@@ -124,6 +130,8 @@ export class VaultPickerDialogComponent {
     }
     return this.canConnect(cipher) ? "smPickerSharedHint" : "smPickerCopyHint";
   });
+
+  private readonly owner = dialogOwner();
 
   constructor() {
     void this.load();
@@ -142,16 +150,26 @@ export class VaultPickerDialogComponent {
         ciphers
           .filter(isReadable)
           .sort((a, b) => compare?.(a.name, b.name) ?? 0)
-          .map((cipher) => ({
-            cipher,
-            detail: [this.subtitle(cipher), organizationNames.get(cipher.organizationId ?? "")]
+          .map((cipher) => {
+            const detail = [
+              this.subtitle(cipher),
+              organizationNames.get(cipher.organizationId ?? ""),
+            ]
               .filter(Boolean)
-              .join(" · "),
-          })),
+              .join(" · ");
+            return {
+              cipher,
+              detail,
+              name: visibleText(cipher.name),
+              shownDetail: visibleText(detail),
+            };
+          }),
       );
     } catch (error) {
-      this.validationService.showError(error);
-      await this.dialogRef.close();
+      if (this.owner.isOpen()) {
+        this.validationService.showError(error);
+        await this.dialogRef.close();
+      }
     }
   }
 
@@ -229,7 +247,7 @@ export class VaultPickerDialogComponent {
     const named = custom.map(({ name, value }) => ({
       field: "custom" as const,
       fieldName: name || null,
-      label: name || this.i18nService.t("smUnnamedField"),
+      label: name ? visibleText(name) : this.i18nService.t("smUnnamedField"),
       value: value || null,
       connectable: !!name && custom.filter((other) => other.name === name).length === 1,
     }));
@@ -241,4 +259,7 @@ export class VaultPickerDialogComponent {
 
 /** Closes with the chosen values of one entry, or nothing. */
 export const openVaultPickerDialog = (dialogService: DialogService, data: VaultPickerData) =>
-  dialogService.open<PickedField[], VaultPickerData>(VaultPickerDialogComponent, { data });
+  smDialog(
+    data.organizationId,
+    dialogService.open<PickedField[], VaultPickerData>(VaultPickerDialogComponent, { data }),
+  );

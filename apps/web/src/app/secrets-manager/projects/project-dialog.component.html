@@ -2,52 +2,184 @@
   [formGroup]="form"
   [bitSubmit]="submit"
   bit-dialog
-  dialogSize="small"
-  [loading]="guard.saving()"
+  dialogSize="large"
+  [loading]="splitting() || guard.saving()"
 >
-  <span bitDialogTitle>{{ (data.project ? "editProject" : "newProject") | i18n }}</span>
+  <span bitDialogTitle>
+    {{ (current() ? "editProject" : "newProject") | i18n }}
+    @if (current(); as project) {
+      <span class="tw-text-sm tw-normal-case tw-text-muted">{{ project.name }}</span>
+    }
+  </span>
   <div bitDialogContent>
-    <bit-form-field disableMargin>
-      <bit-label>{{ "projectName" | i18n }}</bit-label>
-      <input
-        bitInput
-        appAutofocus
-        type="text"
-        formControlName="name"
-        autocomplete="off"
-        [readonly]="guard.saving()"
-      />
-      <bit-hint>{{ "smNestedProjectHint" | i18n }}</bit-hint>
-    </bit-form-field>
     <div aria-live="polite">
-      @if (listChanged()) {
-        <p class="tw-mb-0 tw-mt-3">{{ "smAccessChanged" | i18n }}</p>
+      @if (notice(); as key) {
+        <p>{{ key | i18n }}</p>
       }
-      @if (inheriting().length > 0) {
-        <p class="tw-mb-1 tw-mt-3">{{ "smNewProjectAccess" | i18n }}</p>
-        <ul class="tw-mb-0 tw-max-h-40 tw-list-none tw-overflow-y-auto tw-p-0">
-          @for (item of inheriting(); track item.account.id) {
+      @if (notGiven().length > 0) {
+        <p class="tw-mb-1">{{ "smAccessNotGiven" | i18n }}</p>
+        <ul class="tw-max-h-40 tw-list-none tw-overflow-y-auto tw-p-0">
+          @for (item of notGiven(); track item.account.id) {
             <li class="tw-whitespace-pre-wrap tw-break-all">
-              <span class="tw-font-medium">{{ item.account.name }}</span>
-              <span class="tw-text-sm tw-text-muted">
-                ({{ (item.write ? "canReadWrite" : "canRead") | i18n }})
-              </span>
+              <span class="tw-font-medium">{{ item.account.name }}</span
+              >: {{ item.reason | i18n }}
             </li>
           }
         </ul>
       }
-      @if (unchecked().length > 0) {
-        <p class="tw-mb-1 tw-mt-3">{{ "smAccessNotChecked" | i18n }}</p>
-        <ul class="tw-mb-0 tw-max-h-40 tw-list-none tw-overflow-y-auto tw-p-0">
-          @for (account of unchecked(); track account.id) {
-            <li class="tw-whitespace-pre-wrap tw-break-all tw-font-medium">{{ account.name }}</li>
-          }
-        </ul>
-      }
-      @if (loadFailed()) {
-        <p class="tw-mb-0 tw-mt-3">{{ "smAccessNotLoaded" | i18n }}</p>
-      }
     </div>
+    <bit-tab-group [selectedIndex]="tab()" (selectedIndexChange)="selectTab($event)">
+      <bit-tab [label]="'smProjectInfo' | i18n">
+        <bit-form-field>
+          <bit-label>{{ "name" | i18n }}</bit-label>
+          <input
+            bitInput
+            appAutofocus
+            type="text"
+            formControlName="name"
+            autocomplete="off"
+            [readonly]="guard.saving()"
+          />
+        </bit-form-field>
+        <bit-form-field disableMargin>
+          <bit-label>{{ "smNestUnder" | i18n }}</bit-label>
+          <bit-select bitInput formControlName="parent">
+            <bit-option [value]="null" [label]="'smNoParentProject' | i18n"></bit-option>
+            @for (project of parents(); track project.id) {
+              <bit-option
+                icon="bwi-collection"
+                [value]="project.id"
+                [label]="project.name"
+              ></bit-option>
+            }
+          </bit-select>
+          <bit-hint>{{ "smNestedProjectHint" | i18n }}</bit-hint>
+        </bit-form-field>
+        <div aria-live="polite">
+          @if (parentChanged()) {
+            <p class="tw-mb-0 tw-mt-3">{{ "smParentChanged" | i18n }}</p>
+          }
+          @if (listChanged()) {
+            <p class="tw-mb-0 tw-mt-3">{{ "smAccessChanged" | i18n }}</p>
+          }
+          @if (inheriting().length > 0) {
+            <p class="tw-mb-1 tw-mt-3">{{ "smNewProjectAccess" | i18n }}</p>
+            <ul class="tw-mb-0 tw-max-h-40 tw-list-none tw-overflow-y-auto tw-p-0">
+              @for (item of inheriting(); track item.account.id) {
+                <li class="tw-whitespace-pre-wrap tw-break-all">
+                  <span class="tw-font-medium">{{ item.account.name }}</span>
+                  <span class="tw-text-sm tw-text-muted">
+                    ({{ (item.write ? "canReadWrite" : "canRead") | i18n }})
+                  </span>
+                </li>
+              }
+            </ul>
+          }
+          @if (unchecked().length > 0) {
+            <p class="tw-mb-1 tw-mt-3">{{ "smAccessNotChecked" | i18n }}</p>
+            <ul class="tw-mb-0 tw-max-h-40 tw-list-none tw-overflow-y-auto tw-p-0">
+              @for (account of unchecked(); track account.id) {
+                <li class="tw-whitespace-pre-wrap tw-break-all tw-font-medium">
+                  {{ account.name }}
+                </li>
+              }
+            </ul>
+          }
+          @if (loadFailed()) {
+            <p class="tw-mb-0 tw-mt-3">{{ "smAccessNotLoaded" | i18n }}</p>
+          }
+        </div>
+      </bit-tab>
+
+      @if (people(); as people) {
+        <bit-tab [label]="'smProjectAccess' | i18n">
+          @if (people.loading()) {
+            <bit-icon
+              name="bwi-spinner"
+              class="bwi-spin tw-text-muted"
+              [ariaLabel]="'loading' | i18n"
+            ></bit-icon>
+          } @else if (people.failed()) {
+            <p role="alert">{{ people.notice() ?? "smPeopleAccessNotLoaded" | i18n }}</p>
+          } @else {
+            <p>{{ "smAccessValuesHint" | i18n }}</p>
+            @if (people.notice(); as notice) {
+              <p role="alert">{{ notice | i18n }}</p>
+            }
+            <div class="tw-flex tw-gap-3">
+              <bit-form-field class="tw-shrink-0 tw-basis-2/5">
+                <bit-label>{{ "permission" | i18n }}</bit-label>
+                <bit-select [formControl]="newWrite">
+                  <bit-option [value]="false" [label]="'canRead' | i18n"></bit-option>
+                  <bit-option [value]="true" [label]="'canReadWrite' | i18n"></bit-option>
+                </bit-select>
+              </bit-form-field>
+              <bit-form-field class="tw-grow">
+                <bit-label>{{
+                  (rights()?.groups ? "selectGroupsAndMembers" : "selectMembers") | i18n
+                }}</bit-label>
+                <bit-multi-select
+                  class="tw-w-full"
+                  [baseItems]="people.choices()"
+                  [removeSelectedItems]="true"
+                  (onItemsConfirmed)="people.add($event, newWrite.value)"
+                ></bit-multi-select>
+              </bit-form-field>
+            </div>
+            <bit-table>
+              <ng-container header>
+                <tr>
+                  <th bitCell>{{ "name" | i18n }}</th>
+                  <th bitCell>{{ "permission" | i18n }}</th>
+                  <th bitCell class="tw-w-20"></th>
+                </tr>
+              </ng-container>
+              <ng-template body>
+                @for (item of people.rows(); track item.id) {
+                  @let label = item.name ?? ("unknown" | i18n) + " " + item.id;
+                  <tr bitRow>
+                    <td bitCell class="tw-w-5/12 tw-break-all">
+                      <bit-icon
+                        [name]="item.type === 'group' ? 'bwi-users' : 'bwi-user'"
+                        class="tw-mr-1 tw-text-muted"
+                        aria-hidden="true"
+                      ></bit-icon>
+                      {{ label }}
+                    </td>
+                    <td bitCell>
+                      <bit-form-field disableMargin>
+                        <bit-select
+                          [ngModel]="item.write"
+                          (ngModelChange)="people.setWrite(item.id, $event)"
+                          [ngModelOptions]="{ standalone: true }"
+                          [attr.aria-label]="label"
+                        >
+                          <bit-option [value]="false" [label]="'canRead' | i18n"></bit-option>
+                          <bit-option [value]="true" [label]="'canReadWrite' | i18n"></bit-option>
+                        </bit-select>
+                      </bit-form-field>
+                    </td>
+                    <td bitCell class="tw-text-right">
+                      <button
+                        type="button"
+                        bitIconButton="bwi-close"
+                        buttonType="primaryGhost"
+                        [label]="('remove' | i18n) + ' ' + label"
+                        (click)="people.remove(item.id)"
+                      ></button>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr bitRow>
+                    <td bitCell colspan="3">{{ "smPeopleEmpty" | i18n }}</td>
+                  </tr>
+                }
+              </ng-template>
+            </bit-table>
+          }
+        </bit-tab>
+      }
+    </bit-tab-group>
   </div>
   <ng-container bitDialogFooter>
     <button type="submit" bitButton bitFormButton buttonType="primary">

@@ -6,6 +6,7 @@ import { DIALOG_DATA, DialogRef, DialogService } from "@bitwarden/components";
 import { SharedModule } from "../../shared";
 
 import { SmEntry } from "./secrets-manager.models";
+import { smDialog } from "./sm-dialogs";
 
 export interface ConfirmDialogData {
   titleKey: string;
@@ -59,8 +60,10 @@ export async function confirmFor(
   dialogService: DialogService,
   data: ConfirmDialogData,
 ): Promise<boolean> {
-  const dialogRef: DialogRef<boolean> = dialogService.open<boolean>(ConfirmDialogComponent, {
-    data,
-  });
+  const dialogRef: DialogRef<boolean> = smDialog(
+    // All entries are of the same organization
+    data.entries[0].organizationId,
+    dialogService.open<boolean>(ConfirmDialogComponent, { data }),
+  );
   return (await firstValueFrom(dialogRef.closed)) === true;
 }

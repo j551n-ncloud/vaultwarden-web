@@ -115,11 +115,20 @@ export class SecretSyncPromptService {
   }
 
   private async run() {
+    // A run can wait its turn while the user locks or logs out
+    const runningFor = this.unlockedUserId;
     try {
       let question: SyncQuestion | undefined;
       do {
+        if (runningFor == null || this.unlockedUserId !== runningFor) {
+          return;
+        }
         const result = await this.secretSyncService.sync();
         const { updated, questions } = result;
+        // Not the names of somebody who has locked or logged out meanwhile
+        if (this.unlockedUserId !== runningFor) {
+          return;
+        }
         this.showUpdated(updated);
         this.warnAboutExpiring(result);
         // One after the other, and with the values as they are then
@@ -131,16 +140,33 @@ export class SecretSyncPromptService {
           if (this.unlockedUserId !== question.userId) {
             return;
           }
+          // Also the Secrets Manager could have been switched off while waiting
+          const off = await this.isOff(question);
+          if (this.unlockedUserId !== question.userId) {
+            return;
+          }
+          if (off) {
+            continue;
+          }
           const answered = await openSecretSyncDialog(this.dialogService, question);
-          if (!answered) {
+          // A dialog which closed because of that was not postponed by the user
+          if (!answered && !(await this.isOff(question))) {
             this.postponed.add(keyOf(question));
           }
         }
       } while (question);
     } catch (error) {
-      // For example the vault was locked meanwhile
+      // Cut off by locking or logging out, which is no fault
+      if (this.unlockedUserId !== runningFor) {
+        this.logService.info("Stopped syncing the connected secrets", error);
+        return;
+      }
       this.logService.error("Can't sync the connected secrets", error);
     }
+  }
+
+  private isOff({ secret, userId }: SyncQuestion) {
+    return this.secretSyncService.isSwitchedOff(secret.organizationId, userId);
   }
 
   private showUpdated(names: string[]) {

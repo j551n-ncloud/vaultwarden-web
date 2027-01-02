@@ -18,6 +18,10 @@ import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.servic
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import { DialogService, TableDataSource, ToastService } from "@bitwarden/components";
 
+import { SmLockedError, SmSwitchedOffError } from "./secrets-manager.service";
+import { dialogOwner } from "./sm-dialogs";
+import { NO_RIGHTS, SmRightsService } from "./sm-rights";
+
 type Row = { id: string; name: string; checked?: boolean };
 
 /** What the lists of secrets, projects, machine accounts and the trash have in common. */
@@ -29,6 +33,16 @@ export abstract class SmListComponent<T extends Row> implements OnInit {
   protected readonly toastService = inject(ToastService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly validationService = inject(ValidationService);
+  protected readonly rightsService = inject(SmRightsService);
+  protected readonly owner = dialogOwner();
+
+  /** What the templates are built on. */
+  protected readonly rights = toSignal(
+    this.route.params.pipe(
+      switchMap(({ organizationId }) => this.rightsService.rights$(organizationId)),
+    ),
+    { initialValue: NO_RIGHTS },
+  );
 
   protected readonly state = signal<"loading" | "loaded" | "failed">("loading");
   protected readonly dataSource = new TableDataSource<T>();
@@ -64,6 +78,10 @@ export abstract class SmListComponent<T extends Row> implements OnInit {
             switchMap(() =>
               defer(() => this.load(params)).pipe(
                 catchError((error: unknown) => {
+                  // The organization which was just chosen has it off, and the page goes away
+                  if (error instanceof SmSwitchedOffError || error instanceof SmLockedError) {
+                    return EMPTY;
+                  }
                   this.validationService.showError(error);
                   this.state.set("failed");
                   this.setRows([]);
@@ -79,6 +97,14 @@ export abstract class SmListComponent<T extends Row> implements OnInit {
         this.setRows(rows);
         this.state.set("loaded");
       });
+
+    // The access to projects can change while the page is open
+    this.route.params
+      .pipe(
+        switchMap(({ organizationId }) => this.rightsService.changes$(organizationId)),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe(() => this.refresh());
 
     // The event log links to `?search=<id>`
     combineLatest([this.route.queryParamMap, this.route.params])
@@ -115,7 +141,12 @@ export abstract class SmListComponent<T extends Row> implements OnInit {
 
   protected toggleAll(event: Event) {
     const checked = (event.target as HTMLInputElement).checked;
-    this.dataSource.filteredData?.forEach((row) => (row.checked = checked));
+    this.dataSource.filteredData?.forEach((row) => (row.checked = checked && this.selectable(row)));
+  }
+
+  /** Whether the row has a checkbox. */
+  protected selectable(_row: T): boolean {
+    return true;
   }
 
   /** Only those which are shown, so that nothing is deleted which the search hides. */
@@ -140,7 +171,8 @@ export abstract class SmListComponent<T extends Row> implements OnInit {
         .filter((row) => row.checked)
         .map(({ id }) => id),
     );
-    rows.forEach((row) => (row.checked = checked.has(row.id)));
+    // The right to some of them can be gone meanwhile
+    rows.forEach((row) => (row.checked = checked.has(row.id) && this.selectable(row)));
     this.dataSource.data = rows;
     this.rows.set(rows);
   }

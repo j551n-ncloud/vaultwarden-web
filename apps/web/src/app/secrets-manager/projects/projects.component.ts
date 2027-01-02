@@ -50,10 +50,16 @@ export class ProjectsComponent extends SmListComponent<ProjectRow> {
   }
 
   protected async add() {
+    if (!this.rights().manage) {
+      return;
+    }
     await this.openDialog();
   }
 
   protected async edit(project: ProjectRow) {
+    if (!this.rights().manage) {
+      return;
+    }
     await this.openDialog(project);
   }
 
@@ -62,13 +68,13 @@ export class ProjectsComponent extends SmListComponent<ProjectRow> {
       organizationId: project?.organizationId ?? this.organizationId,
       project,
     });
-    if (await lastValueFrom(dialog.closed)) {
-      this.refresh();
-    }
+    await lastValueFrom(dialog.closed);
+    // Also when it was cancelled: the project can be saved although a part of the access could not
+    this.refresh();
   }
 
   protected async delete(projects: ProjectRow[]) {
-    if (projects.length === 0) {
+    if (projects.length === 0 || !this.rights().manage) {
       return;
     }
     const one = projects.length === 1;
@@ -78,11 +84,14 @@ export class ProjectsComponent extends SmListComponent<ProjectRow> {
       acceptKey: "delete",
       entries: projects,
     });
-    if (!confirmed) {
+    if (!confirmed || !this.owner.isOpen() || !this.rights().manage) {
       return;
     }
     await this.change(async () => {
-      await this.secretsManagerService.deleteProjects(projects.map(({ id }) => id));
+      await this.secretsManagerService.deleteProjects(
+        projects[0].organizationId,
+        projects.map(({ id }) => id),
+      );
       this.showSuccess(one ? "deleteProjectToast" : "deleteProjectsToast");
     });
   }

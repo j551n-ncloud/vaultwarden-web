@@ -126,4 +126,28 @@ describe("OrgSwitcherComponent", () => {
 
     expect(newOrganizationItem()).toBeUndefined();
   });
+
+  it("puts the given word behind the organizations which have one", () => {
+    organizationService.organizations$.mockReturnValue(
+      of([organization, { id: "org-2", name: "Other Org", enabled: true } as Organization]),
+    );
+    fixture = TestBed.createComponent(OrgSwitcherComponent);
+    TestBed.inject(SideNavService).open.set(true);
+    fixture.componentRef.setInput("mark", (org: Organization) =>
+      org.id === "org-2" ? "off" : undefined,
+    );
+    fixture.componentRef.setInput("open", true);
+    fixture.detectChanges();
+
+    const marks = Array.from(
+      fixture.nativeElement.querySelectorAll("bit-nav-item"),
+      (item: HTMLElement) => [
+        item.textContent!.includes("Other Org"),
+        item.querySelector("span[slot=end], span.tw-text-xs")?.textContent?.trim(),
+      ],
+    );
+
+    expect(marks).toContainEqual([true, "off"]);
+    expect(marks).toContainEqual([false, undefined]);
+  });
 });

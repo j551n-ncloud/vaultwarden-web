@@ -22095,6 +22095,9 @@
       }
     }
   },
+  "smHiddenInValue": {
+    "message": "This value contains characters which you can't see."
+  },
   "smHiddenInSecretDesc": {
     "message": "The value in the secret contains characters which you can't see. Only use it in your vault if you expect this."
   },
@@ -22150,7 +22153,7 @@
     "message": "No project"
   },
   "smNestedProjectHint": {
-    "message": "Nest a project by adding the name of the parent project followed by a \"/\". Example: web/shop"
+    "message": "A \"/\" in the name nests too: web/shop is inside the project web."
   },
   "smDeleteProjectsDesc": {
     "message": "Its secrets are kept without a project. Machine accounts lose their access to them."
@@ -22160,6 +22163,9 @@
   },
   "smDamagedSecretDesc": {
     "message": "A part of this secret can't be decrypted. That part stays as it is unless you fill it in again."
+  },
+  "smNotAllRestored": {
+    "message": "Not everything could be restored. The list shows what is left."
   },
   "smNotAllDeleted": {
     "message": "Not everything could be deleted. The list shows what is left."
@@ -22418,5 +22424,159 @@
   },
   "smProjectsChanged": {
     "message": "Nothing was saved. These projects changed and were taken out of the list. Check it and save again."
+  },
+  "smConnectedToEntry": {
+    "message": "Connected to a vault entry"
+  },
+  "smConnectedReadOnly": {
+    "message": "This secret is connected to a vault entry, so you can only read it."
+  },
+  "smProjectInfo": {
+    "message": "Project info"
+  },
+  "smProjectAccess": {
+    "message": "Access"
+  },
+  "smNestUnder": {
+    "message": "Nest project under"
+  },
+  "smNoParentProject": {
+    "message": "No project"
+  },
+  "smParentChanged": {
+    "message": "The project to nest under has changed, so nothing was saved. Check it and save again."
+  },
+  "smAccessValuesHint": {
+    "message": "Access gives all values of the project, also those from vault entries which the person can't see in the password manager. Projects inside this one are not included."
+  },
+  "smPeopleEmpty": {
+    "message": "No members or groups have access yet."
+  },
+  "smPeopleAccessChanged": {
+    "message": "The access to this project was changed meanwhile, so nothing was saved. Check it and save again."
+  },
+  "smPeopleNamesChanged": {
+    "message": "The names in this list changed, so nothing was saved. Check it and save again."
+  },
+  "smPeopleAccessNotLoaded": {
+    "message": "The access of members and groups could not be loaded, so it stays as it is."
+  },
+  "smPeopleAccessNotGiven": {
+    "message": "Members and groups did not get access to the new project. Edit the project to add them."
+  },
+  "smEventProjectAccessChanged": {
+    "message": "Changed who has access to the project"
+  },
+  "smProjectRenamed": {
+    "message": "The project was renamed in the meantime, so nothing was saved. Check the name and save again."
+  },
+  "smProjectGone": {
+    "message": "The project no longer exists, so nothing was saved."
+  },
+  "smNestedInItself": {
+    "message": "A project can't be inside itself, so nothing was saved. Change the name or the project to nest under."
+  },
+  "smNameOnlySlashes": {
+    "message": "The name needs more than slashes, so nothing was saved."
+  },
+  "smAccessSavedNotRenamed": {
+    "message": "The access of members and groups was saved, but the name was not changed."
+  },
+  "smPeopleRemoved": {
+    "message": "Members or groups in this list no longer exist and were taken out, so nothing was saved. Check it and save again."
+  },
+  "smPeopleConflictNotLoaded": {
+    "message": "The access was changed meanwhile and could not be loaded again, so nothing was saved. Close this dialog and open it again."
+  },
+  "smDialogAccessLost": {
+    "message": "The dialog was closed. You no longer have access to it, or it was deleted."
+  },
+  "smNowReadOnly": {
+    "message": "You can only read this secret now. Unsaved changes are discarded."
+  },
+  "smProjectChoiceDropped": {
+    "message": "You can no longer change secrets in the project $PROJECT$. The project of this secret was not changed. Nothing is saved yet.",
+    "placeholders": {
+      "project": {
+        "content": "$1",
+        "example": "Apps"
+      }
+    }
+  },
+  "smNewSecretProjectDropped": {
+    "message": "You can no longer add secrets to the project $PROJECT$. Check the selected project before you save.",
+    "placeholders": {
+      "project": {
+        "content": "$1",
+        "example": "Apps"
+      }
+    }
+  },
+  "smOffTitle": {
+    "message": "Secrets Manager is off for this organization"
+  },
+  "smOffText": {
+    "message": "Switch it on to store secrets for machines. Only an Owner can do this."
+  },
+  "smOffMark": {
+    "message": "off",
+    "description": "Behind an organization in a list: its Secrets Manager is off"
+  },
+  "smSwitchOn": {
+    "message": "Switch on Secrets Manager"
+  },
+  "smSwitchOff": {
+    "message": "Switch off Secrets Manager"
+  },
+  "smSwitchOffTitle": {
+    "message": "Switch off Secrets Manager?"
+  },
+  "smSwitchOffText": {
+    "message": "The machine accounts of this organization can no longer read any secret. Nothing is deleted. You can switch it on again. When you switch it on again, the same access tokens work again."
+  },
+  "smSwitchOffAccept": {
+    "message": "Switch off"
+  },
+  "smSwitchNotShown": {
+    "message": "The Secrets Manager was switched, but your vault could not be synced. Sync your vault and reload the page."
+  },
+  "smEventSwitched": {
+    "message": "Switched the Secrets Manager on or off"
+  },
+  "smProjectPageLeft": {
+    "message": "The project was closed. You no longer have access to it, or it was deleted."
+  },
+  "smNothingChanged": {
+    "message": "Nothing was changed."
+  },
+  "smRestoreRefused": {
+    "message": "Nothing was restored. The secret is gone, or you can no longer change it."
+  },
+  "smPeopleNotSaved": {
+    "message": "The project was created, but members and groups did not get access. Check the list and save again."
+  },
+  "smWhyAccountRenamed": {
+    "message": "its name changed, or it was deleted"
+  },
+  "smWhyProjectChanged": {
+    "message": "the project or its parent changed"
+  },
+  "smWhyParentLost": {
+    "message": "it no longer has access to the parent project"
+  },
+  "smWhyStopped": {
+    "message": "not tried, the save stopped before it"
+  },
+  "smWhyFailed": {
+    "message": "the request failed"
+  },
+  "smNameSavedAccessNot": {
+    "message": "The new name was saved, but the access to projects was not."
+  },
+  "smMachineAccessChanged": {
+    "message": "Somebody else changed the access of this machine account. This is its access now. Nothing was saved."
+  },
+  "smNameSavedAccessChanged": {
+    "message": "The new name was saved. Somebody else changed the access, so it was not saved. This is the access now."
   }
 }

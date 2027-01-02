@@ -1,9 +1,10 @@
 import { inject, Injectable } from "@angular/core";
-import { firstValueFrom, Subject } from "rxjs";
+import { filter, firstValueFrom, Subject, takeUntil } from "rxjs";
 
-import { ApiService } from "@bitwarden/common/abstractions/api.service";
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
+import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
 import { getUserId } from "@bitwarden/common/auth/services/account.service";
 import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
@@ -22,7 +23,9 @@ import {
   SmSecretLink,
   SmSecretListItem,
 } from "../shared/secrets-manager.models";
-import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { SecretsManagerService, SmSwitchedOffError } from "../shared/secrets-manager.service";
+import { rightsOf } from "../shared/sm-rights";
+import { isUnlocked } from "../shared/unlocked";
 import { getVaultValue, hasVaultPlace, isReadable, setVaultValue } from "../shared/vault-value";
 
 import { mayDiffer, nextStep } from "./next-step";
@@ -58,6 +61,10 @@ const linkTo = (link: SmSecretLink, entry: CipherView, keptDifferent = false): S
 /** Somebody else, or another tab, was faster. The next time there is another state to look at. */
 const isConflict = (error: unknown) => error instanceof ErrorResponse && error.statusCode === 409;
 
+/** The request was cut off by the network, or by the page going away. */
+const isCutOff = (error: unknown) =>
+  error instanceof TypeError && /Failed to fetch|NetworkError|Load failed/i.test(error.message);
+
 /**
  * Brings connected secrets and their vault entries together. This happens in the browser, since the server can't read
  * any of the values.
@@ -65,7 +72,7 @@ const isConflict = (error: unknown) => error instanceof ErrorResponse && error.s
 @Injectable({ providedIn: "root" })
 export class SecretSyncService {
   private readonly accountService = inject(AccountService);
-  private readonly apiService = inject(ApiService);
+  private readonly authService = inject(AuthService);
   private readonly cipherService = inject(CipherService);
   private readonly i18nService = inject(I18nService);
   private readonly logService = inject(LogService);
@@ -88,14 +95,23 @@ export class SecretSyncService {
       complete: true,
     };
     const listed: SmSecretListItem[] = [];
-    for (const { id, enabled, canAccessSecretsManager } of organizations) {
-      if (enabled && canAccessSecretsManager) {
+    for (const organization of organizations) {
+      if (!(await this.isUnlocked(userId))) {
+        break;
+      }
+      const { id, enabled, canAccessSecretsManager } = organization;
+      if (enabled && canAccessSecretsManager && !(await this.isSwitchedOff(id, userId))) {
         try {
-          await this.syncOrganization(id, userId, result, listed);
+          const { connect } = rightsOf(organization);
+          await this.syncOrganization(id, userId, connect, result, listed);
         } catch (error) {
           // The other organizations don't depend on it
           result.complete = false;
-          this.logService.error("Can't sync the connected secrets of an organization", error);
+          // Locking takes the keys away while this runs, which is no fault
+          if (error instanceof SmSwitchedOffError || !(await this.isUnlocked(userId))) {
+            continue;
+          }
+          this.logFailure("Can't sync the connected secrets of an organization", error);
         }
       }
     }
@@ -110,17 +126,30 @@ export class SecretSyncService {
   private async syncOrganization(
     organizationId: string,
     userId: UserId,
+    connect: boolean,
     result: SyncResult,
     listed: SmSecretListItem[],
   ) {
     const secrets = await this.secretsManagerService.getSecrets(organizationId);
     listed.push(...secrets);
-    const toCompare = secrets.filter(({ link }) => mayDiffer(link));
+    // A member only lists them, for the certificates: they load no value and write nothing
+    const toCompare = connect ? secrets.filter(({ link }) => mayDiffer(link)) : [];
     if (toCompare.length === 0) {
       return;
     }
+    // Locking empties the entries, and they would never come
     const views = await firstValueFrom(
-      this.cipherService.cipherViews$(userId).pipe(filterOutNullish()),
+      this.cipherService
+        .cipherViews$(userId)
+        .pipe(
+          filterOutNullish(),
+          takeUntil(
+            this.authService
+              .authStatusFor$(userId)
+              .pipe(filter((status) => status !== AuthenticationStatus.Unlocked)),
+          ),
+        ),
+      { defaultValue: [] as CipherView[] },
     );
     // Never one of another organization, whatever the server says: its values would end up in this one
     const usable = views.filter(
@@ -135,13 +164,45 @@ export class SecretSyncService {
       if (entry == null) {
         continue;
       }
+      // Somebody else can switch the Secrets Manager off while the secrets are synced
+      if ((await this.isSwitchedOff(organizationId, userId)) || !(await this.isUnlocked(userId))) {
+        return;
+      }
       try {
         await this.syncSecret(organizationId, item, entry, userId, result);
       } catch (error) {
-        if (!isConflict(error)) {
-          this.logService.error(`Can't sync the connected secret ${id}`, error);
+        if (!(await this.isUnlocked(userId))) {
+          return;
+        }
+        if (!isConflict(error) && !(error instanceof SmSwitchedOffError)) {
+          this.logFailure(`Can't sync the connected secret ${id}`, error);
         }
       }
+    }
+  }
+
+  private isUnlocked(userId: UserId) {
+    return isUnlocked(this.accountService, this.authService, userId);
+  }
+
+  async isSwitchedOff(organizationId: string, userId: UserId): Promise<boolean> {
+    const organizations = await firstValueFrom(this.organizationService.organizations$(userId));
+    return organizations.find(({ id }) => id === organizationId)?.useSecretsManager === false;
+  }
+
+  /** A question can be open while the Secrets Manager of its organization is switched off. */
+  private async checkSwitchedOn({ userId, secret }: SyncQuestion) {
+    if (await this.isSwitchedOff(secret.organizationId, userId)) {
+      throw new Error(this.i18nService.t("smOffTitle"));
+    }
+  }
+
+  /** Nothing is broken by a request which was cut off, and the next sync tries again. */
+  private logFailure(message: string, error: unknown) {
+    if (isCutOff(error)) {
+      this.logService.info(message, error);
+    } else {
+      this.logService.error(message, error);
     }
   }
 
@@ -182,7 +243,9 @@ export class SecretSyncService {
   }
 
   /** The entry gets the value of the secret, like when the user edits it. */
-  async useSecretValue({ userId, secret, entry }: SyncQuestion): Promise<void> {
+  async useSecretValue(question: SyncQuestion, stillWanted?: () => boolean): Promise<void> {
+    await this.checkSwitchedOn(question);
+    const { userId, secret, entry } = question;
     const stored = await this.cipherService.get(entry.id, userId);
     // Not the shared view, which every other page shows too
     const edited = stored && (await this.cipherService.decrypt(stored, userId));
@@ -195,8 +258,17 @@ export class SecretSyncService {
     // A private key can be written in another format there, then the secret gets the same text
     const written = getVaultValue(edited, secret.link);
     await this.checkUnchanged(secret, entry);
+    // The entry is saved on a path of the password manager, which would not look
+    if (stillWanted?.() === false || !(await this.isUnlocked(userId))) {
+      return;
+    }
     const saved = await this.cipherService.updateWithServer(edited, userId);
-    await this.save(secret, linkTo(secret.link, saved), written === secret.value ? null : written);
+    await this.save(
+      secret,
+      linkTo(secret.link, saved),
+      written === secret.value ? null : written,
+      stillWanted,
+    );
   }
 
   private async putIntoEntry(entry: CipherView, link: SmSecretLink, value: string) {
@@ -219,33 +291,46 @@ export class SecretSyncService {
   private async checkUnchanged(secret: SmSecret, entry: CipherView) {
     const current = await this.secretsManagerService.getSecret(secret.organizationId, secret.id);
     // Last, since only the entry has no other protection
-    const { revisionDate } = await this.apiService.getCipher(entry.id);
+    const revisionDate = await this.secretsManagerService.getCipherRevisionDate(
+      secret.organizationId,
+      entry.id,
+    );
     if (
       current.revisionDate !== secret.revisionDate ||
-      new Date(revisionDate).getTime() !== entry.revisionDate.getTime()
+      revisionDate.getTime() !== entry.revisionDate.getTime()
     ) {
       throw new Error(this.i18nService.t("smEntryChangedMeanwhile"));
     }
   }
 
   /** The value which the secret has now becomes a version. */
-  async useVaultValue({ secret, entry, vaultValue }: SyncQuestion): Promise<void> {
+  async useVaultValue(question: SyncQuestion, stillWanted?: () => boolean): Promise<void> {
+    await this.checkSwitchedOn(question);
+    const { secret, entry, vaultValue } = question;
     if (vaultValue != null && isTooLong(vaultValue)) {
       throw new Error(this.i18nService.t("smValueTooLong"));
     }
-    await this.save(secret, linkTo(secret.link, entry), vaultValue);
+    await this.save(secret, linkTo(secret.link, entry), vaultValue, stillWanted);
   }
 
   /** Until one of them gets a new value again. */
-  async keepBoth({ secret, entry }: SyncQuestion): Promise<void> {
-    await this.save(secret, linkTo(secret.link, entry, true));
+  async keepBoth(question: SyncQuestion, stillWanted?: () => boolean): Promise<void> {
+    await this.checkSwitchedOn(question);
+    const { secret, entry } = question;
+    await this.save(secret, linkTo(secret.link, entry, true), undefined, stillWanted);
   }
 
-  private async save(secret: SmSecret, link: SmLinkInput, value?: string | null) {
-    await this.secretsManagerService.updateSecret(secret, {
-      link,
-      ...(value != null && { value }),
-    });
+  private async save(
+    secret: SmSecret,
+    link: SmLinkInput,
+    value?: string | null,
+    stillWanted?: () => boolean,
+  ) {
+    await this.secretsManagerService.updateSecret(
+      secret,
+      { link, ...(value != null && { value }) },
+      stillWanted,
+    );
     this.changedSubject.next();
   }
 }

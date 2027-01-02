@@ -77,6 +77,9 @@ export class OrgSwitcherComponent {
    */
   readonly filter = input<(org: Organization) => boolean>(() => true);
 
+  /** A short word shown behind an organization in the list, if there is one for it. */
+  readonly mark = input<(org: Organization) => string | undefined>(() => undefined);
+
   /**
    * Is `true` if the expanded content is visible
    */

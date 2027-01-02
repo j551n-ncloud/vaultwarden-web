@@ -30,39 +30,45 @@
       <bit-table [dataSource]="dataSource" layout="fixed">
         <ng-container header>
           <tr>
-            <th bitCell class="tw-w-16">
-              <input
-                type="checkbox"
-                bitCheckbox
-                (change)="toggleAll($event)"
-                [attr.aria-label]="'selectAll' | i18n"
-              />
-            </th>
+            @if (anyWritable()) {
+              <th bitCell class="tw-w-16">
+                <input
+                  type="checkbox"
+                  bitCheckbox
+                  (change)="toggleAll($event)"
+                  [attr.aria-label]="'selectAll' | i18n"
+                />
+              </th>
+            }
             <th bitCell bitSortable="name" default>{{ "name" | i18n }}</th>
             <th bitCell class="tw-hidden md:tw-table-cell tw-w-1/3">{{ "project" | i18n }}</th>
             <th bitCell class="tw-w-16">
-              <button
-                [bitMenuTriggerFor]="headerMenu"
-                type="button"
-                bitIconButton="bwi-ellipsis-v"
-                size="small"
-                [label]="'options' | i18n"
-              ></button>
-              <bit-menu #headerMenu>
-                <button type="button" bitMenuItem (click)="restore(selected())">
-                  <bit-icon name="bwi-undo" slot="start" />
-                  {{ "restore" | i18n }}
-                </button>
+              @if (anyWritable()) {
                 <button
+                  [bitMenuTriggerFor]="headerMenu"
                   type="button"
-                  bitMenuItem
-                  variant="danger"
-                  (click)="deletePermanently(selected())"
-                >
-                  <bit-icon name="bwi-trash" slot="start" />
-                  {{ "permanentlyDelete" | i18n }}
-                </button>
-              </bit-menu>
+                  bitIconButton="bwi-ellipsis-v"
+                  size="small"
+                  [label]="'options' | i18n"
+                ></button>
+                <bit-menu #headerMenu>
+                  <button type="button" bitMenuItem (click)="restore(selected())">
+                    <bit-icon name="bwi-undo" slot="start" />
+                    {{ "restore" | i18n }}
+                  </button>
+                  @if (rights().manage) {
+                    <button
+                      type="button"
+                      bitMenuItem
+                      variant="danger"
+                      (click)="deletePermanently(selected())"
+                    >
+                      <bit-icon name="bwi-trash" slot="start" />
+                      {{ "permanentlyDelete" | i18n }}
+                    </button>
+                  }
+                </bit-menu>
+              }
             </th>
           </tr>
         </ng-container>
@@ -72,15 +78,19 @@
             *cdkVirtualFor="let secret of rows$; trackBy: trackById"
             [class]="rowHeightClass"
           >
-            <td bitCell>
-              <input
-                type="checkbox"
-                bitCheckbox
-                [checked]="secret.checked ?? false"
-                (change)="toggle(secret)"
-                [attr.aria-label]="secret.name"
-              />
-            </td>
+            @if (anyWritable()) {
+              <td bitCell>
+                @if (rights().mayWrite(secret)) {
+                  <input
+                    type="checkbox"
+                    bitCheckbox
+                    [checked]="secret.checked ?? false"
+                    (change)="toggle(secret)"
+                    [attr.aria-label]="secret.name"
+                  />
+                }
+              </td>
+            }
             <td bitCell class="tw-font-medium">
               <span
                 class="tw-block tw-max-w-full tw-overflow-hidden tw-text-ellipsis tw-whitespace-pre tw-text-start"
@@ -103,28 +113,32 @@
               }
             </td>
             <td bitCell>
-              <button
-                [bitMenuTriggerFor]="rowMenu"
-                type="button"
-                bitIconButton="bwi-ellipsis-v"
-                size="small"
-                [label]="'options' | i18n"
-              ></button>
-              <bit-menu #rowMenu>
-                <button type="button" bitMenuItem (click)="restore([secret])">
-                  <bit-icon name="bwi-undo" slot="start" />
-                  {{ "restoreSecret" | i18n }}
-                </button>
+              @if (rights().mayWrite(secret)) {
                 <button
+                  [bitMenuTriggerFor]="rowMenu"
                   type="button"
-                  bitMenuItem
-                  variant="danger"
-                  (click)="deletePermanently([secret])"
-                >
-                  <bit-icon name="bwi-trash" slot="start" />
-                  {{ "hardDeleteSecret" | i18n }}
-                </button>
-              </bit-menu>
+                  bitIconButton="bwi-ellipsis-v"
+                  size="small"
+                  [label]="'options' | i18n"
+                ></button>
+                <bit-menu #rowMenu>
+                  <button type="button" bitMenuItem (click)="restore([secret])">
+                    <bit-icon name="bwi-undo" slot="start" />
+                    {{ "restoreSecret" | i18n }}
+                  </button>
+                  @if (rights().manage) {
+                    <button
+                      type="button"
+                      bitMenuItem
+                      variant="danger"
+                      (click)="deletePermanently([secret])"
+                    >
+                      <bit-icon name="bwi-trash" slot="start" />
+                      {{ "hardDeleteSecret" | i18n }}
+                    </button>
+                  }
+                </bit-menu>
+              }
             </td>
           </tr>
         </ng-template>

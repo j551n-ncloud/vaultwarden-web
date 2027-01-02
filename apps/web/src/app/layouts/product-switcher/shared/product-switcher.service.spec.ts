@@ -5,6 +5,7 @@ import { Observable, firstValueFrom, of } from "rxjs";
 
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { PolicyService } from "@bitwarden/common/admin-console/abstractions/policy/policy.service.abstraction";
+import { OrganizationUserType } from "@bitwarden/common/admin-console/enums";
 import { Organization } from "@bitwarden/common/admin-console/models/domain/organization";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { BillingAccountProfileStateService } from "@bitwarden/common/billing/abstractions";
@@ -404,6 +405,39 @@ describe("ProductSwitcherService", () => {
       expect(billingAccountProfileStateService.hasPremiumFromAnySource$).toHaveBeenCalledWith(
         userId,
       );
+    });
+  });
+
+  describe("an Owner with the Secrets Manager on in one organization and off in another", () => {
+    const owner = { type: OrganizationUserType.Owner, enabled: true };
+    const both = () =>
+      [
+        { ...owner, id: "on", name: "A", useSecretsManager: true, canAccessSecretsManager: true },
+        {
+          ...owner,
+          id: "off",
+          name: "B",
+          useSecretsManager: false,
+          canAccessSecretsManager: false,
+        },
+      ] as Organization[];
+
+    it.each([
+      ["/sm/off", "off"],
+      ["/organizations/off", "off"],
+      ["/sm/on", "on"],
+      ["/vault", "on"],
+    ])("leads from %s to the organization %s", async (url, expected) => {
+      router.url = url;
+      organizationService.organizations$.mockReturnValue(of(both()));
+
+      initiateService();
+      const products = await firstValueFrom(service.products$);
+
+      expect(products.bento.find((p) => p.name === "Secrets Manager")!.appRoute).toEqual([
+        "/sm",
+        expected,
+      ]);
     });
   });
 });

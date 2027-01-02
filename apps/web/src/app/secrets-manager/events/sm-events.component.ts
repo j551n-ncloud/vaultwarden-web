@@ -17,8 +17,10 @@ import { ValidationService } from "@bitwarden/common/platform/abstractions/valid
 import { EventService } from "../../dirt/event-logs/services/event.service";
 import { HeaderModule } from "../../layouts/header/header.module";
 import { SharedModule } from "../../shared";
-import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { SecretsManagerService, SmSwitchedOffError } from "../shared/secrets-manager.service";
+import { dialogOwner } from "../shared/sm-dialogs";
 import { SmNamesService } from "../shared/sm-names.service";
+import { SmRightsService } from "../shared/sm-rights";
 
 import { smEventMessageKey } from "./sm-event-messages";
 
@@ -62,8 +64,10 @@ export class SmEventsComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly secretsManagerService = inject(SecretsManagerService);
   private readonly smNamesService = inject(SmNamesService);
+  private readonly smRightsService = inject(SmRightsService);
   private readonly validationService = inject(ValidationService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly owner = dialogOwner();
 
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
@@ -88,7 +92,10 @@ export class SmEventsComponent implements OnInit {
     try {
       await this.update();
     } catch (error) {
-      this.validationService.showError(error);
+      // Not when the organization which was just chosen has it off, the page goes away then
+      if (this.owner.isOpen() && !(error instanceof SmSwitchedOffError)) {
+        this.validationService.showError(error);
+      }
     }
   }
 
@@ -104,9 +111,17 @@ export class SmEventsComponent implements OnInit {
     try {
       const values = this.form.getRawValue();
       const [start, end] = this.eventService.formatDateFilters(values.start, values.end);
+      // Not for somebody who isn't an Owner or Admin anymore, the page is left then
+      if (!(await this.smRightsService.rights(organizationId)).manage) {
+        return;
+      }
       const [response, members, machineAccounts, projects, secrets] = await Promise.all([
         this.secretsManagerService.getEvents(organizationId, start, end, null),
-        orNothing(this.smNamesService.members(organizationId).then(({ byUserId }) => byUserId)),
+        orNothing(
+          this.smNamesService
+            .members(organizationId, () => this.owner.isOpen())
+            .then(({ byUserId }) => byUserId),
+        ),
         orNothing(this.smNamesService.machineAccounts(organizationId)),
         orNothing(this.smNamesService.projects(organizationId)),
         orNothing(this.smNamesService.secrets(organizationId)),
@@ -137,6 +152,9 @@ export class SmEventsComponent implements OnInit {
       return;
     }
     const { organizationId, start, end, names } = query;
+    if (!(await this.smRightsService.rights(organizationId)).manage) {
+      return;
+    }
     const response = await this.secretsManagerService.getEvents(
       organizationId,
       start,

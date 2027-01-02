@@ -4,9 +4,11 @@
     [formControl]="searchControl"
     class="tw-grow"
   ></bit-search>
-  <button bitButton type="button" buttonType="primary" (click)="add()" startIcon="bwi-plus">
-    {{ "newProject" | i18n }}
-  </button>
+  @if (rights().manage) {
+    <button bitButton type="button" buttonType="primary" (click)="add()" startIcon="bwi-plus">
+      {{ "newProject" | i18n }}
+    </button>
+  }
 </app-header>
 
 @if (state() === "loading") {
@@ -22,10 +24,14 @@
     <bit-status-lockup>
       <bit-svg slot="graphic" [content]="emptyIcon"></bit-svg>
       <span slot="title">{{ "projectsNoItemsTitle" | i18n }}</span>
-      <span slot="description">{{ "projectsNoItemsMessage" | i18n }}</span>
-      <button slot="button" bitButton type="button" (click)="add()" startIcon="bwi-plus">
-        {{ "newProject" | i18n }}
-      </button>
+      @if (rights().manage) {
+        <span slot="description">{{ "projectsNoItemsMessage" | i18n }}</span>
+      }
+      @if (rights().manage) {
+        <button slot="button" bitButton type="button" (click)="add()" startIcon="bwi-plus">
+          {{ "newProject" | i18n }}
+        </button>
+      }
     </bit-status-lockup>
   } @else if (filteredCount() === 0) {
     <p>{{ "noItemsInList" | i18n }}</p>
@@ -37,14 +43,16 @@
       <bit-table [dataSource]="dataSource" layout="fixed">
         <ng-container header>
           <tr>
-            <th bitCell class="tw-w-16">
-              <input
-                type="checkbox"
-                bitCheckbox
-                (change)="toggleAll($event)"
-                [attr.aria-label]="'selectAll' | i18n"
-              />
-            </th>
+            @if (rights().manage) {
+              <th bitCell class="tw-w-16">
+                <input
+                  type="checkbox"
+                  bitCheckbox
+                  (change)="toggleAll($event)"
+                  [attr.aria-label]="'selectAll' | i18n"
+                />
+              </th>
+            }
             <th bitCell bitSortable="name" default>{{ "name" | i18n }}</th>
             <th bitCell bitSortable="secretCount" class="tw-hidden md:tw-table-cell tw-w-40">
               {{ "secrets" | i18n }}
@@ -53,19 +61,21 @@
               {{ "lastEdited" | i18n }}
             </th>
             <th bitCell class="tw-w-16">
-              <button
-                [bitMenuTriggerFor]="headerMenu"
-                type="button"
-                bitIconButton="bwi-ellipsis-v"
-                size="small"
-                [label]="'options' | i18n"
-              ></button>
-              <bit-menu #headerMenu>
-                <button type="button" bitMenuItem variant="danger" (click)="delete(selected())">
-                  <bit-icon name="bwi-trash" slot="start" />
-                  {{ "delete" | i18n }}
-                </button>
-              </bit-menu>
+              @if (rights().manage) {
+                <button
+                  [bitMenuTriggerFor]="headerMenu"
+                  type="button"
+                  bitIconButton="bwi-ellipsis-v"
+                  size="small"
+                  [label]="'options' | i18n"
+                ></button>
+                <bit-menu #headerMenu>
+                  <button type="button" bitMenuItem variant="danger" (click)="delete(selected())">
+                    <bit-icon name="bwi-trash" slot="start" />
+                    {{ "delete" | i18n }}
+                  </button>
+                </bit-menu>
+              }
             </th>
           </tr>
         </ng-container>
@@ -75,15 +85,17 @@
             *cdkVirtualFor="let project of rows$; trackBy: trackById"
             [class]="rowHeightClass"
           >
-            <td bitCell>
-              <input
-                type="checkbox"
-                bitCheckbox
-                [checked]="project.checked ?? false"
-                (change)="toggle(project)"
-                [attr.aria-label]="project.name"
-              />
-            </td>
+            @if (rights().manage) {
+              <td bitCell>
+                <input
+                  type="checkbox"
+                  bitCheckbox
+                  [checked]="project.checked ?? false"
+                  (change)="toggle(project)"
+                  [attr.aria-label]="project.name"
+                />
+              </td>
+            }
             <td bitCell class="tw-font-medium">
               <a bitLink truncate [title]="project.name" [routerLink]="[project.id]">
                 <span class="tw-whitespace-pre">{{ project.name }}</span>
@@ -106,10 +118,12 @@
                   <bit-icon name="bwi-eye" slot="start" />
                   {{ "viewProject" | i18n }}
                 </a>
-                <button type="button" bitMenuItem (click)="edit(project)">
-                  <bit-icon name="bwi-pencil-square" slot="start" />
-                  {{ "editProject" | i18n }}
-                </button>
+                @if (rights().manage) {
+                  <button type="button" bitMenuItem (click)="edit(project)">
+                    <bit-icon name="bwi-pencil-square" slot="start" />
+                    {{ "editProject" | i18n }}
+                  </button>
+                }
                 <button
                   type="button"
                   bitMenuItem
@@ -120,10 +134,12 @@
                   <bit-icon name="bwi-clone" slot="start" />
                   {{ "copyUuid" | i18n }}
                 </button>
-                <button type="button" bitMenuItem variant="danger" (click)="delete([project])">
-                  <bit-icon name="bwi-trash" slot="start" />
-                  {{ "deleteProject" | i18n }}
-                </button>
+                @if (rights().manage) {
+                  <button type="button" bitMenuItem variant="danger" (click)="delete([project])">
+                    <bit-icon name="bwi-trash" slot="start" />
+                    {{ "deleteProject" | i18n }}
+                  </button>
+                }
               </bit-menu>
             </td>
           </tr>

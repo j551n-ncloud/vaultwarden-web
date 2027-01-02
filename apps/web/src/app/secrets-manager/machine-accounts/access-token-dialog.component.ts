@@ -9,6 +9,7 @@ import { notBlank } from "../shared/not-blank";
 import { SecretCopyService } from "../shared/secret-copy.service";
 import { SmMachineAccount } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { dialogOwner, smDialog } from "../shared/sm-dialogs";
 
 @Component({
   selector: "app-sm-access-token-dialog",
@@ -22,6 +23,7 @@ export class AccessTokenDialogComponent {
   private readonly i18nService = inject(I18nService);
   private readonly secretCopyService = inject(SecretCopyService);
   private readonly secretsManagerService = inject(SecretsManagerService);
+  private readonly owner = dialogOwner();
 
   /** Instead of a number of days: the date of the other field. */
   protected readonly CUSTOM = 0;
@@ -37,7 +39,7 @@ export class AccessTokenDialogComponent {
 
   protected readonly submit = async () => {
     this.form.markAllAsTouched();
-    if (this.form.invalid || this.saving() || this.token() != null) {
+    if (!this.owner.isOpen() || this.form.invalid || this.saving() || this.token() != null) {
       return;
     }
     const expireAt = this.expireAt();
@@ -47,9 +49,14 @@ export class AccessTokenDialogComponent {
     try {
       const { name } = this.form.getRawValue();
       this.token.set(
-        await this.secretsManagerService.createAccessToken(this.account, name, expireAt),
+        await this.secretsManagerService.createAccessToken(this.account, name, expireAt, () =>
+          this.owner.isOpen(),
+        ),
       );
     } catch (error) {
+      if (!this.owner.isOpen()) {
+        return;
+      }
       this.dialogRef.disableClose = false;
       throw error;
     } finally {
@@ -58,7 +65,12 @@ export class AccessTokenDialogComponent {
   };
 
   protected async copy(token: string) {
-    await this.secretCopyService.copy(Promise.resolve(token), "accessToken");
+    await this.secretCopyService.copy(
+      this.account.organizationId,
+      Promise.resolve(token),
+      "accessToken",
+      this.owner,
+    );
   }
 
   /** `bitDialogClose` does nothing while `disableClose` is set. */
@@ -83,4 +95,7 @@ export class AccessTokenDialogComponent {
 }
 
 export const openAccessTokenDialog = (dialogService: DialogService, data: SmMachineAccount) =>
-  dialogService.open<void, SmMachineAccount>(AccessTokenDialogComponent, { data });
+  smDialog(
+    data.organizationId,
+    dialogService.open<void, SmMachineAccount>(AccessTokenDialogComponent, { data }),
+  );

@@ -3,6 +3,8 @@ import { afterNextRender, inject, signal, Signal } from "@angular/core";
 
 import { CdkDialogRef, DialogRef, DialogService } from "@bitwarden/components";
 
+import { askSm, dialogOwner } from "./sm-dialogs";
+
 export interface DialogGuard {
   readonly saving: Signal<boolean>;
   /** Runs it once at a time. Until it is done, the dialog can't be closed. */
@@ -10,15 +12,16 @@ export interface DialogGuard {
 }
 
 /**
- * For a dialog with something to save: asks before unsaved changes get lost. Call it in the constructor.
+ * For a dialog with something to save in this organization: asks before unsaved changes get lost. Call it in the constructor.
  *
  * The dialog closes with `true` when something was saved, then nothing is asked.
  */
-export function guardDialog(hasChanges: () => boolean): DialogGuard {
+export function guardDialog(organizationId: string, hasChanges: () => boolean): DialogGuard {
   const dialogRef = inject<DialogRef<boolean>>(DialogRef);
   const dialogService = inject(DialogService);
   const cdkDialog = inject(Dialog);
   const saving = signal(false);
+  const owner = dialogOwner();
   let asking = false;
 
   dialogRef.closePredicate = async (saved) => {
@@ -30,13 +33,18 @@ export function guardDialog(hasChanges: () => boolean): DialogGuard {
     }
     asking = true;
     try {
-      return await dialogService.openSimpleDialog({
-        title: { key: "discardEditsTitle" },
-        content: { key: "discardEditsConfirmation" },
-        type: "danger",
-        acceptButtonText: { key: "discardEdits" },
-        cancelButtonText: { key: "backToEditing" },
-      });
+      return await askSm(
+        organizationId,
+        dialogService,
+        {
+          title: { key: "discardEditsTitle" },
+          content: { key: "discardEditsConfirmation" },
+          type: "danger",
+          acceptButtonText: { key: "discardEdits" },
+          cancelButtonText: { key: "backToEditing" },
+        },
+        owner,
+      );
     } finally {
       asking = false;
     }

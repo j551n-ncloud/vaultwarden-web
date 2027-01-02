@@ -26,3 +26,24 @@ export function findParent<T extends { originalName: string | null }>(
     ? parent
     : undefined;
 }
+
+/** The name of a project which is put inside another, or `rest` without one. */
+export function joinName(parent: string | null, rest: string): string {
+  return parent == null ? rest : `${trimSlashes(parent)}/${rest}`;
+}
+
+/** The other way around. Without a parent, the whole name stays. */
+export function splitName<T extends { originalName: string | null }>(
+  name: string,
+  projects: T[],
+): { parent: T | undefined; rest: string } {
+  const parent = findParent(name, projects);
+  if (parent != null) {
+    const rest = trimSlashes(name).slice(trimSlashes(parent.originalName!).length + 1);
+    // Otherwise it could not be typed into the field again
+    if (/[^/\s]/.test(rest)) {
+      return { parent, rest };
+    }
+  }
+  return { parent: undefined, rest: name };
+}

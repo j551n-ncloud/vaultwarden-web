@@ -8,6 +8,7 @@ import {
 } from "@angular/core";
 import { FormBuilder, Validators } from "@angular/forms";
 
+import { ErrorResponse } from "@bitwarden/common/models/response/error.response";
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { ValidationService } from "@bitwarden/common/platform/abstractions/validation.service";
 import {
@@ -27,6 +28,7 @@ import { notBlank } from "../shared/not-blank";
 import { isInside } from "../shared/project-nesting";
 import { SmMachineAccount, SmProject, SmProjectAccess } from "../shared/secrets-manager.models";
 import { SecretsManagerService } from "../shared/secrets-manager.service";
+import { smDialog } from "../shared/sm-dialogs";
 
 import { AccessTokensComponent } from "./access-tokens.component";
 
@@ -60,6 +62,8 @@ export class MachineAccountDialogComponent {
 
   protected readonly account = this.data.account;
   protected readonly loading = signal(true);
+  /** Why the last save saved only a part, or nothing, as a text key. */
+  protected readonly notice = signal<string | null>(null);
   protected readonly tab = signal<number>(this.data.tab ?? MachineAccountTab.General);
 
   private readonly projects = signal<SmProject[]>([]);
@@ -89,6 +93,7 @@ export class MachineAccountDialogComponent {
   private readonly accessVersion = signal("");
 
   protected readonly guard = guardDialog(
+    this.data.organizationId,
     () => this.form.getRawValue().name !== (this.savedName() ?? "") || this.hasNewAccess(),
   );
 
@@ -189,7 +194,7 @@ export class MachineAccountDialogComponent {
 
   protected readonly submit = async () => {
     this.form.markAllAsTouched();
-    if (this.loading() || this.guard.saving()) {
+    if (this.closed() || this.loading() || this.guard.saving()) {
       return;
     }
     if (this.form.invalid) {
@@ -198,7 +203,14 @@ export class MachineAccountDialogComponent {
     }
     let saved = false;
     await this.guard.save(async () => {
-      saved = await this.save();
+      try {
+        saved = await this.save();
+      } catch (error) {
+        // Nothing to tell anybody once the dialog is gone
+        if (!this.closed()) {
+          throw error;
+        }
+      }
     });
     if (!saved || this.closed()) {
       return;
@@ -243,6 +255,7 @@ export class MachineAccountDialogComponent {
     if (!(await this.stillInside()) || this.closed()) {
       return false;
     }
+    this.notice.set(null);
     const { name, mayChangeVault } = this.form.getRawValue();
     const { account, secretsManagerService } = this;
     if (account == null) {
@@ -251,27 +264,70 @@ export class MachineAccountDialogComponent {
         name,
         this.access(),
         mayChangeVault,
+        () => !this.closed(),
       );
       return true;
     }
     // The name first: when the second request fails, changed rights would stay unnoticed
-    if (name !== (this.savedName() ?? "")) {
-      await secretsManagerService.renameMachineAccount(account, name);
+    const rename = name !== (this.savedName() ?? "");
+    if (rename) {
+      await secretsManagerService.renameMachineAccount(account, name, () => !this.closed());
       this.savedName.set(name);
     }
     if (!this.closed() && this.hasNewAccess()) {
-      this.accessVersion.set(
-        await secretsManagerService.setProjectAccess(
-          account,
-          this.access(),
-          mayChangeVault,
-          this.accessVersion(),
-        ),
-      );
+      try {
+        this.accessVersion.set(
+          await secretsManagerService.setProjectAccess(
+            account,
+            this.access(),
+            mayChangeVault,
+            this.accessVersion(),
+            () => !this.closed(),
+          ),
+        );
+      } catch (error) {
+        if (this.closed()) {
+          throw error;
+        }
+        if (error instanceof ErrorResponse && error.statusCode === 409) {
+          await this.showCurrentAccess(account, rename);
+          return false;
+        }
+        if (!rename) {
+          throw error;
+        }
+        this.notice.set("smNameSavedAccessNot");
+        this.validationService.showError(error);
+        return false;
+      }
       this.accessChanged.set(false);
       this.savedMayChangeVault.set(mayChangeVault);
     }
     return true;
+  }
+
+  /** Somebody else changed the access: shows what it is now. The user decides what to save then. */
+  private async showCurrentAccess(account: SmMachineAccount, renamed: boolean) {
+    try {
+      const [projects, { access, mayChangeVault, version }] = await Promise.all([
+        this.secretsManagerService.getProjects(this.data.organizationId),
+        this.secretsManagerService.getProjectAccess(account),
+      ]);
+      this.setProjects(projects);
+      this.addedInside.clear();
+      this.changedProjects.set([]);
+      this.access.set(access);
+      this.form.controls.mayChangeVault.setValue(mayChangeVault);
+      this.savedMayChangeVault.set(mayChangeVault);
+      this.accessVersion.set(version);
+      this.accessChanged.set(false);
+      this.notice.set(renamed ? "smNameSavedAccessChanged" : "smMachineAccessChanged");
+    } catch (error) {
+      // The rows are out of date, but saving them is still refused
+      this.notice.set(renamed ? "smNameSavedAccessNot" : null);
+      this.validationService.showError(error);
+    }
+    this.tab.set(MachineAccountTab.Projects);
   }
 }
 
@@ -279,4 +335,8 @@ export class MachineAccountDialogComponent {
 export const openMachineAccountDialog = (
   dialogService: DialogService,
   data: MachineAccountDialogData,
-) => dialogService.open<boolean, MachineAccountDialogData>(MachineAccountDialogComponent, { data });
+) =>
+  smDialog(
+    data.organizationId,
+    dialogService.open<boolean, MachineAccountDialogData>(MachineAccountDialogComponent, { data }),
+  );
