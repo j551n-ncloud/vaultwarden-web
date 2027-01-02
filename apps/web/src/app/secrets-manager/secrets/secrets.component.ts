@@ -15,6 +15,7 @@ import {
 
 import { HeaderModule } from "../../layouts/header/header.module";
 import { SharedModule } from "../../shared";
+import { childProjects, SmProjectNode } from "../layout/sm-project-tree";
 import { expiryState } from "../shared/certificate-expiry";
 import { confirmFor } from "../shared/confirm-dialog.component";
 import { SecretCopyService } from "../shared/secret-copy.service";
@@ -55,6 +56,12 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
 
   protected readonly emptyIcon = NoResults;
   protected readonly project = signal<SmProject | undefined>(undefined);
+  /** The projects directly inside the open one, as the side menu has them. */
+  protected readonly children = signal<SmProjectNode[]>([]);
+  protected readonly shownChildren = computed(() => {
+    const text = (this.search() ?? "").trim().toLowerCase();
+    return this.children().filter(({ name }) => name.toLowerCase().includes(text));
+  });
   protected readonly mayDiffer = mayDiffer;
   protected readonly expiryState = expiryState;
   /** For members: all projects, for knowing whether there is one they can write to. */
@@ -101,6 +108,7 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
     }
     if (this.project()?.id !== projectId) {
       this.project.set(undefined);
+      this.children.set([]);
     }
     const getProjects = () => this.secretsManagerService.getProjects(organizationId);
     if (projectId == null) {
@@ -135,6 +143,9 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
     // By now, another project may be open
     if (round === this.round()) {
       this.project.set(projects.find(({ id }) => id === projectId));
+      this.children.set(
+        childProjects(projects, projectId, (a, b) => this.i18nService.collator?.compare(a, b) ?? 0),
+      );
     }
     return secrets;
   }
@@ -145,6 +156,7 @@ export class SecretsComponent extends SmListComponent<SecretRow> {
     }
     this.leftProject.set(projectId);
     this.project.set(undefined);
+    this.children.set([]);
     this.toastService.showToast({
       variant: "warning",
       message: this.i18nService.t("smProjectPageLeft"),

@@ -130,6 +130,10 @@
     </button>
   </form>
 
+  @if (org && !loading) {
+    <app-sm-switch-setting [organizationId]="organizationId"></app-sm-switch-setting>
+  }
+
   @if (!loading) {
     <app-danger-zone>
       <button type="button" bitButton buttonType="danger" (click)="deleteOrganization()">

@@ -22518,6 +22518,9 @@
   "smOffText": {
     "message": "Switch it on to store secrets for machines. Only an Owner can do this."
   },
+  "smOnText": {
+    "message": "The Secrets Manager is on for this organization. Only an Owner can switch it off."
+  },
   "smOffMark": {
     "message": "off",
     "description": "Behind an organization in a list: its Secrets Manager is off"

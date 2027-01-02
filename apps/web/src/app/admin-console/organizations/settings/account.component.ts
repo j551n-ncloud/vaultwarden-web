@@ -43,6 +43,7 @@ import { DangerZoneComponent } from "../../../auth/settings/account/danger-zone.
 import { ApiKeyComponent } from "../../../auth/settings/security/api-key.component";
 import { AccountFingerprintComponent } from "../../../key-management/account-fingerprint/account-fingerprint.component";
 import { HeaderModule } from "../../../layouts/header/header.module";
+import { SmSwitchSettingComponent } from "../../../secrets-manager/shared/sm-switch-setting.component";
 import { SharedModule } from "../../../shared";
 import { PurgeVaultComponent } from "../../../vault/settings/purge-vault.component";
 
@@ -61,6 +62,7 @@ import { DeleteOrganizationDialogResult, openDeleteOrganizationDialog } from "./
     AccountFingerprintComponent,
     DangerZoneComponent,
     Vfo1I18nPipe,
+    SmSwitchSettingComponent,
   ],
 })
 export class AccountComponent implements OnInit, OnDestroy {
