@@ -145,6 +145,17 @@
                         aria-hidden="true"
                       ></bit-icon>
                       {{ label }}
+                      @if (item.notAllowed) {
+                        <div class="tw-mt-1">
+                          <span
+                            bitBadge
+                            variant="warning"
+                            size="small"
+                            [bitTooltip]="'smNotAllowed' | i18n"
+                            >{{ "smNotAllowedMark" | i18n }}</span
+                          >
+                        </div>
+                      }
                     </td>
                     <td bitCell>
                       <bit-form-field disableMargin>

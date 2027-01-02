@@ -243,10 +243,12 @@ export class SecretsManagerService {
       version: response.accessVersion,
       access: [
         ...response.userGrantedPolicies.map(
-          ({ organizationUserId, write }: any): SmPersonAccess => ({
+          ({ organizationUserId, write, allowed }: any): SmPersonAccess => ({
             type: "member",
             id: organizationUserId,
             write,
+            // An older server does not say it
+            ...(allowed === false ? { notAllowed: true as const } : {}),
           }),
         ),
         ...response.groupGrantedPolicies.map(({ groupId, write }: any): SmPersonAccess => ({

@@ -160,8 +160,12 @@ export class MembersComponent {
 
   protected isProcessing = this.memberActionsService.isProcessing;
 
-  // Vaultwarden: Owners and Admins have access to the Secrets Manager, so there is nothing to activate per member
+  // Vaultwarden: the Secrets Manager is given in the dialog of a member, there is no route to give it to many at once
   protected readonly canUseSecretsManager: Signal<boolean> = signal(false);
+  /** Vaultwarden: marks who has the Secrets Manager, so that the list shows it at once. */
+  protected readonly showSmMark: Signal<boolean> = computed(
+    () => this.organization()?.useSecretsManager ?? false,
+  );
 
   private readonly privilegedControlsEnabled = toSignal(
     this.configService.getFeatureFlag$(FeatureFlag.Pam),

@@ -547,10 +547,10 @@ describe("MembersV2Component", () => {
       ).toEqual(["sm", "pam"]);
     });
 
-    it("doesn't offer Secrets Manager per member, on Vaultwarden the role decides", async () => {
+    it("offers Secrets Manager when the organization has it", async () => {
       await setup({ useSecretsManager: true }, []);
 
-      expect(component.canUseSecretsManager()).toBe(false);
+      expect(component.canUseSecretsManager()).toBe(true);
       expect(component.canUsePrivilegedControls()).toBe(false);
     });
 

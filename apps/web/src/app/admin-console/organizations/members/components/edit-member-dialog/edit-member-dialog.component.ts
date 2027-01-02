@@ -228,6 +228,11 @@ export class EditMemberDialogComponent {
     initialValue: this.formGroup.controls.type.value,
   });
 
+  /** Vaultwarden: an Owner or Admin has the Secrets Manager by the role, the box is not for them. */
+  protected readonly smByRole = computed(() =>
+    [OrganizationUserType.Owner, OrganizationUserType.Admin].includes(this.formTypeValue()),
+  );
+
   protected readonly externalId = toSignal(
     this.formGroup.controls.externalId.valueChanges.pipe(map((v) => v || undefined)),
     { initialValue: this.formGroup.controls.externalId.value || undefined },

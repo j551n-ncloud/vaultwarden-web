@@ -248,6 +248,11 @@
                         <button type="button" bitLink>
                           {{ u.name ?? u.email }}
                         </button>
+                        @if (showSmMark() && u.accessSecretsManager) {
+                          <span bitBadge class="tw-text-xs" variant="info">
+                            {{ "smHasAccess" | i18n }}
+                          </span>
+                        }
                         @if (u.status === userStatusType.Staged) {
                           <span
                             bitBadge
@@ -305,6 +310,11 @@
                     <div class="tw-flex tw-flex-col">
                       <div class="tw-flex tw-flex-row tw-gap-2">
                         <span>{{ u.name ?? u.email }}</span>
+                        @if (showSmMark() && u.accessSecretsManager) {
+                          <span bitBadge class="tw-text-xs" variant="info">
+                            {{ "smHasAccess" | i18n }}
+                          </span>
+                        }
                         @if (u.status === userStatusType.Staged) {
                           <span
                             bitBadge
